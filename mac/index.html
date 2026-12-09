@@ -112,6 +112,8 @@ dialog label{display:block;font-size:13px;color:var(--t2);margin:16px 0 6px}
 dialog input[type=password],dialog select{width:100%;height:40px;border-radius:var(--r12);border:0;padding:0 12px;background:var(--k4);color:var(--t1);font:inherit;font-size:13px;box-shadow:inset 0 0 0 .5px var(--hl2)}
 dialog .line{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--t1);margin-top:16px}
 dialog .note{font-size:11px;line-height:1.5;color:var(--t3);margin:6px 0 0}
+dialog .drop{margin-top:12px;padding:12px;border-radius:var(--r12);font-size:12px;line-height:1.6;color:var(--t2);box-shadow:inset 0 0 0 1px var(--hl2);border:1px dashed transparent}
+dialog .drop.over{box-shadow:inset 0 0 0 1px var(--listen);color:var(--t1)}
 dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
 
 @media (prefers-reduced-motion:reduce){ .a span.in{animation:fadeOnly 300ms both} @keyframes fadeOnly{from{opacity:0}} }
@@ -135,7 +137,7 @@ dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
   <div class="convo" id="convo">
     <section class="panel" id="p-setup" hidden>
       <h3>Connect V to your OS</h3>
-      <p>In your OS, open Integrations, then V phone app, and copy the setup link. Paste it in Options. It stays in this browser only.</p>
+      <p>In your OS, open Integrations, then V phone app, and screenshot the setup code (or copy its link) and paste it in Options. It stays in this browser only.</p>
       <div class="row"><button class="btn pri press" data-open-opts>Paste setup link</button></div>
     </section>
     <section class="panel" id="p-off" hidden>
@@ -176,6 +178,7 @@ dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
   <label for="setup">Setup link or key</label>
   <input type="password" id="setup" autocomplete="off" spellcheck="false" placeholder="vapp://setup?... or the key">
   <p class="note" id="keynote"></p>
+  <div class="drop" id="drop">Or paste the setup code: screenshot the QR code to the clipboard (<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Cmd</kbd><kbd>4</kbd>), then press <kbd>Cmd</kbd><kbd>V</kbd> here. You can also drop an image of it here.</div>
   <div class="line"><input type="checkbox" id="hf"><label for="hf" style="margin:0;color:var(--t1)">Hands-free: listen again after each answer</label></div>
   <label>Voice</label>
   <p class="note" id="voicenote"></p>
@@ -583,8 +586,46 @@ $('#save').onclick = () => {
   $('#setup').value = '';
   $('#opts').close();
   show(store.key ? 'ready' : 'setup');
-  if (store.key) greet();
+  if (store.key && v.trim()) testConnection(); else if (store.key) greet();
 };
+// A setup code as an image: the QR the OS shows, pasted from a screenshot or dropped as a file.
+// Read with Chrome's BarcodeDetector; saved like a pasted link, then the connection is tested at once.
+async function setupFromImage(blob){
+  if (!$('#opts').open) openOpts();
+  const note = $('#keynote');
+  if (!('BarcodeDetector' in window)){ note.textContent = "This browser can't read QR codes. Use Chrome."; return; }
+  let codes = [];
+  try { codes = await new BarcodeDetector({ formats:['qr_code'] }).detect(await createImageBitmap(blob)); }
+  catch (e) { note.textContent = "I couldn't read that image: " + e.message; return; }
+  const s = codes.map(c => parseSetup(c.rawValue)).find(Boolean);
+  if (!s){ note.textContent = codes.length ? "That QR code isn't a V setup code." : "I couldn't find a QR code in that image. Screenshot just the code and try again."; return; }
+  localStorage.setItem('v.key', s.key); localStorage.setItem('v.base', s.base);
+  note.textContent = 'Setup code read. Testing the connection…';
+  testConnection();
+}
+async function testConnection(){
+  const note = $('#keynote');
+  try {
+    const r = await call('GET', '/assistant/tools');
+    if (r.ok){ note.textContent = 'Connected: your OS accepted the key.'; show('ready'); greet(); }
+    else { const j = await r.json().catch(() => ({})); note.textContent = `Saved, but the OS answered ${r.status}: ${j.error || 'no details'}`; }
+  } catch (e) {
+    note.textContent = e instanceof Halt ? ($('#p-off').hidden ? 'The key was refused. Make a new code in your OS.' : "Saved, but I can't reach your OS on this Mac.") : 'Test failed: ' + e.message;
+  }
+}
+document.addEventListener('paste', e => {
+  const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
+  if (f){ e.preventDefault(); setupFromImage(f); }
+});
+for (const t of [document.body, $('#opts')]){
+  t.addEventListener('dragover', e => { e.preventDefault(); $('#drop').classList.add('over'); });
+  t.addEventListener('dragleave', () => $('#drop').classList.remove('over'));
+  t.addEventListener('drop', e => {
+    e.preventDefault(); $('#drop').classList.remove('over');
+    const f = [...e.dataTransfer.files].find(f => f.type.startsWith('image/'));
+    if (f) setupFromImage(f);
+  });
+}
 $('#forget').onclick = () => { localStorage.removeItem('v.key'); localStorage.removeItem('v.base'); $('#opts').close(); show('setup'); };
 $('#retry').onclick = async () => { try { await call('GET', '/assistant/open'); greetFrom(null); } catch {} };
 
@@ -618,7 +659,7 @@ show(store.key ? 'ready' : 'setup');
 voiceNote();
 warmVoice();
 if (store.key) greet();
-window.V = { ask, parseSetup, state: () => ({ orb: S.orb, screen, voice: K.state }) }; // for checks from the console
+window.V = { ask, parseSetup, setupFromImage, state: () => ({ orb: S.orb, screen, voice: K.state }) }; // for checks from the console
 </script>
 </body>
 </html>
