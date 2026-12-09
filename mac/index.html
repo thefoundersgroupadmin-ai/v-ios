@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V</title>
+<style>
+:root{
+  --k1:#07080c; --k3:#141824; --k4:#1c2130;
+  --hl:rgba(233,236,245,.07); --hl2:rgba(233,236,245,.13);
+  --t1:#e9ecf5; --t2:#a8afc2; --t3:#7d859a;
+  --listen:#6fe7ff; --think:#b6a9ff; --speak:#d6ecff;
+  --caution:#ffb35c; --fail:#ff6f78; --ok:#6ef0c0;
+  --r12:12px; --r22:22px;
+  --settle:cubic-bezier(.2,.8,.2,1);
+  --spring:linear(0,.012,.048 2.2%,.19 5%,.77 13.4%,.95 17.3%,1.04 20.6%,1.075 23.6%,1.083 26%,1.07 28.8%,1.035 33.4%,1.004 39%,.992 44%,.995 52%,1 64%,1);
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",system-ui,sans-serif;
+  --grain:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .6 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:linear-gradient(180deg,#0a0c13,#030407 70%) fixed;color:var(--t1);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.press{transition:transform 120ms var(--settle),background-color 200ms var(--settle),opacity 200ms}
+.press:active:not(:disabled){transform:scale(.96)}
+:focus-visible{outline:2px solid var(--listen);outline-offset:2px}
+
+.as{max-width:560px;height:100%;margin:0 auto;display:flex;flex-direction:column;align-items:center;padding:20px 20px 28px}
+.top{width:100%;display:flex;justify-content:space-between;align-items:center;height:32px;gap:8px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:8px;height:24px;padding:0 10px;border-radius:12px;font-size:11px;color:var(--t2);background:var(--k3);box-shadow:inset 0 0 0 .5px var(--hl2)}
+.chip i{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.chip.bad{color:var(--fail)} .chip.bad i{background:var(--fail)}
+.chip.warn{color:var(--caution)} .chip.warn i{background:var(--caution)}
+.chip.hf{color:var(--listen)} .chip.hf i{background:var(--listen)}
+.chip[hidden]{display:none}
+.iconbtn{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--k3);box-shadow:inset 0 0 0 .5px var(--hl2);flex:none}
+.iconbtn:hover{background:var(--k4)}
+.iconbtn svg{width:16px;height:16px;stroke:var(--t1);fill:none;stroke-width:1.5;stroke-linecap:round}
+
+.orbbtn{margin-top:40px;border-radius:50%;touch-action:none}
+.orb{--d:220px;position:relative;display:block;width:var(--d);height:var(--d);will-change:transform}
+.orb .glow{position:absolute;inset:-26%;border-radius:50%;background:radial-gradient(circle,var(--gc,rgba(110,185,255,.5)),transparent 64%);opacity:.6;transition:opacity .6s,background .6s}
+.orb .ball{position:absolute;inset:0;border-radius:50%;overflow:hidden;transform:translateZ(0);
+  background:radial-gradient(125% 125% at 50% 105%,#1a5cff 0%,#3f97ff 34%,#9fd8ff 66%,#eef8ff 100%);transition:filter .9s}
+.orb .ball i{position:absolute;inset:-30%;border-radius:50%;will-change:transform}
+.orb .k1{background:radial-gradient(circle at 38% 33%,rgba(255,255,255,.96) 0,rgba(255,255,255,.55) 13%,rgba(255,255,255,0) 33%)}
+.orb .k2{background:radial-gradient(circle at 70% 60%,rgba(150,242,255,.92) 0,rgba(150,242,255,0) 34%)}
+.orb .k3{background:radial-gradient(circle at 30% 80%,rgba(16,70,255,.85) 0,rgba(16,70,255,0) 38%)}
+.orb .k4{background:conic-gradient(from 0deg,transparent 0 18%,rgba(255,255,255,.6) 28%,transparent 40%,rgba(182,169,255,.55) 60%,transparent 74%);opacity:0;filter:blur(calc(var(--d) * .05));mix-blend-mode:screen;transition:opacity .7s}
+.orb .grain{position:absolute;inset:0;background-image:var(--grain);background-size:110px;mix-blend-mode:overlay;opacity:.38}
+.orb .rim{position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.28),inset 0 calc(var(--d) * -.06) calc(var(--d) * .16) rgba(8,40,150,.35),inset 0 calc(var(--d) * .04) calc(var(--d) * .1) rgba(255,255,255,.35)}
+.orb[data-state=listening]{--gc:rgba(111,231,255,.55)}
+.orb[data-state=listening] .ball{filter:saturate(1.2) brightness(1.06)}
+.orb[data-state=thinking]{--gc:rgba(182,169,255,.5)}
+.orb[data-state=thinking] .ball{filter:hue-rotate(16deg) saturate(1.05)}
+.orb[data-state=thinking] .k4{opacity:.95}
+.orb[data-state=speaking]{--gc:rgba(214,236,255,.6)}
+.orb[data-state=off]{--gc:rgba(120,130,150,.25)}
+.orb[data-state=off] .ball{filter:grayscale(.9) brightness(.5)}
+.orb[data-state=off] .glow{opacity:.25}
+
+.slabel{margin-top:24px;height:20px;font-size:13px;font-weight:500;transition:color 360ms var(--settle)}
+.c-idle{color:var(--t2)} .c-listening{color:var(--listen)} .c-thinking{color:var(--think)} .c-speaking{color:var(--speak)} .c-off{color:var(--fail)}
+.wave{display:flex;align-items:center;justify-content:center;gap:3px;height:24px;margin-top:4px;width:144px;color:var(--listen)}
+.wave.sp{color:var(--speak)}
+.wave b{width:3px;height:100%;border-radius:2px;background:currentColor;transform:scaleY(.08)}
+
+.convo{width:100%;flex:1;min-height:0;display:flex;flex-direction:column;justify-content:flex-end;gap:8px;padding:16px 0 12px;overflow-y:auto;
+  -webkit-mask-image:linear-gradient(transparent,#000 24px);mask-image:linear-gradient(transparent,#000 24px)}
+.q{font-size:13px;color:var(--t3);min-height:18px}
+.a{font-size:17px;line-height:1.45;font-weight:500;letter-spacing:-.01em}
+.a span{transition:color 800ms var(--settle)}
+.a span.done{color:#8e96aa}
+.a span.in{animation:sIn 600ms var(--settle) both}
+.a .err{color:var(--fail)}
+@keyframes sIn{from{opacity:0;filter:blur(4px)}to{opacity:1;filter:none}}
+.meta{font-size:11px;color:var(--t3);min-height:16px;font-variant-numeric:tabular-nums}
+
+.panel{text-align:left;width:100%;padding:16px;border-radius:var(--r22);background:var(--k3);box-shadow:inset 0 0 0 .5px var(--hl2),inset 0 1px 0 rgba(255,255,255,.06)}
+.panel[hidden]{display:none}
+.panel h3{margin:0 0 8px;font-size:17px;font-weight:600;line-height:1.3}
+.panel p{margin:0;font-size:13px;line-height:1.5;color:var(--t2)}
+.panel .row{display:flex;gap:8px;margin-top:16px}
+.panel .row > *{flex:1}
+.panel .small{font-size:11px;color:var(--t3);margin-top:8px}
+.panel.card .who{font-size:13px;color:var(--t2);margin-top:4px}
+.panel.card .pv{font-size:13px;line-height:1.5;color:var(--t1);margin-top:8px;white-space:pre-wrap;max-height:160px;overflow:auto}
+.panel.card .flag{font-size:11px;color:var(--caution);margin-top:8px}
+.btn{height:44px;border-radius:var(--r12);font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;padding:0 14px}
+.btn.pri{background:#e9ecf5;color:#0a0e18} .btn.pri:hover{background:#fff}
+.btn.sec{background:var(--k4);color:var(--t1);box-shadow:inset 0 0 0 .5px var(--hl2)} .btn.sec:hover{background:#252b3c}
+.btn:disabled{opacity:.4;cursor:default}
+
+.talkwrap{width:100%;display:flex;flex-direction:column;align-items:center}
+.talk{width:100%;height:56px;border-radius:28px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:17px;font-weight:600;user-select:none;-webkit-user-select:none;touch-action:none;background:var(--k3);box-shadow:inset 0 0 0 .5px var(--hl2)}
+.talk:hover:not(:disabled){background:var(--k4)}
+.talk svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round}
+.talk.held{background:#10303d;color:var(--listen);box-shadow:inset 0 0 0 1px rgba(111,231,255,.45)}
+.talk:disabled{opacity:.4}
+.hint{font-size:11px;color:var(--t3);margin-top:8px;min-height:16px;text-align:center}
+kbd{font:inherit;padding:0 5px;border-radius:4px;background:var(--k4);box-shadow:inset 0 0 0 .5px var(--hl2)}
+
+.toast{position:fixed;left:50%;bottom:120px;transform:translateX(-50%);width:min(520px,calc(100% - 40px));display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;border-radius:var(--r22);background:rgba(22,26,38,.96);box-shadow:inset 0 0 0 .5px var(--hl2),0 12px 32px rgba(0,0,0,.5)}
+.toast[hidden]{display:none}
+.toast .msg{flex:1;font-size:15px;font-weight:500}
+.toast .num{font-size:11px;color:var(--t3);font-variant-numeric:tabular-nums}
+
+dialog{width:min(480px,calc(100% - 40px));border:0;border-radius:var(--r22);padding:20px;background:#121521;color:var(--t1);box-shadow:inset 0 0 0 .5px var(--hl2),0 24px 64px rgba(0,0,0,.6)}
+dialog::backdrop{background:rgba(3,4,7,.7)}
+dialog h2{margin:0 0 16px;font-size:17px}
+dialog label{display:block;font-size:13px;color:var(--t2);margin:16px 0 6px}
+dialog input[type=password],dialog select{width:100%;height:40px;border-radius:var(--r12);border:0;padding:0 12px;background:var(--k4);color:var(--t1);font:inherit;font-size:13px;box-shadow:inset 0 0 0 .5px var(--hl2)}
+dialog .line{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--t1);margin-top:16px}
+dialog .note{font-size:11px;line-height:1.5;color:var(--t3);margin:6px 0 0}
+dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
+
+@media (prefers-reduced-motion:reduce){ .a span.in{animation:fadeOnly 300ms both} @keyframes fadeOnly{from{opacity:0}} }
+</style>
+</head>
+<body>
+<main class="as">
+  <div class="top">
+    <div class="chips">
+      <span class="chip" id="conn"><i></i><span>This Mac</span></span>
+      <span class="chip warn" id="voicechip" hidden><i></i><span></span></span>
+      <span class="chip hf" id="hfchip" hidden><i></i>Hands-free</span>
+    </div>
+    <button class="iconbtn press" id="optsbtn" aria-label="Options"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+  </div>
+
+  <button class="orbbtn" id="orbbtn" aria-label="Hold to talk"><span class="orb" id="orb"></span></button>
+  <div class="slabel c-idle" id="slabel" aria-live="polite">Ready</div>
+  <div class="wave" id="wave" aria-hidden="true"></div>
+
+  <div class="convo" id="convo">
+    <section class="panel" id="p-setup" hidden>
+      <h3>Connect V to your OS</h3>
+      <p>In your OS, open Integrations, then V phone app, and copy the setup link or the key. Paste it in Options. It stays in this browser only.</p>
+      <div class="row"><button class="btn pri press" data-open-opts>Paste setup link</button></div>
+    </section>
+    <section class="panel" id="p-off" hidden>
+      <h3>Can't reach your OS</h3>
+      <p id="p-off-t">Nothing answered. Is the OS running on this Mac?</p>
+      <div class="row"><button class="btn pri press" id="retry">Try again</button><button class="btn sec press" data-open-opts>Options</button></div>
+    </section>
+    <section class="panel" id="p-key" hidden>
+      <h3>The key was refused</h3>
+      <p id="p-key-t">Make a new key in your OS and paste it in Options.</p>
+      <div class="row"><button class="btn pri press" data-open-opts>Options</button></div>
+    </section>
+    <section class="panel" id="p-mic" hidden>
+      <h3>V can't hear you</h3>
+      <p id="p-mic-t">Chrome blocked the microphone. Click the icon at the left of the address bar, allow the microphone, then try again.</p>
+    </section>
+    <section class="panel" id="p-open" hidden>
+      <p class="small" style="margin:0 0 6px">When you opened V</p>
+      <h3 id="p-open-t"></h3>
+      <div class="row"><button class="btn pri press" id="open-hear">Tap to hear</button><button class="btn sec press" id="open-not">Not now</button></div>
+    </section>
+    <div id="cards"></div>
+    <div class="q" id="q"></div>
+    <div class="a" id="a" aria-live="polite"></div>
+    <div class="meta" id="meta"></div>
+  </div>
+
+  <div class="talkwrap">
+    <button class="talk press" id="talk"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="talk-t">Hold to talk</span></button>
+    <div class="hint" id="hint">Hold <kbd>Space</kbd> or the orb, let go to send</div>
+  </div>
+</main>
+
+<div class="toast" id="toast" hidden role="status"><span class="msg" id="toast-m"></span><span class="num" id="toast-n"></span><button class="btn sec press" id="toast-undo" style="height:36px">Undo</button></div>
+
+<dialog id="opts">
+  <h2>Options</h2>
+  <label for="setup">Setup link or key</label>
+  <input type="password" id="setup" autocomplete="off" spellcheck="false" placeholder="vapp://setup?... or the key">
+  <p class="note" id="keynote"></p>
+  <div class="line"><input type="checkbox" id="hf"><label for="hf" style="margin:0;color:var(--t1)">Hands-free: listen again after each answer</label></div>
+  <label for="voice">Voice</label>
+  <select id="voice"><option value="kokoro">Kokoro, the phone's voice (runs in this browser)</option><option value="system">This Mac's system voice</option></select>
+  <p class="note" id="voicenote"></p>
+  <p class="note" style="margin-top:16px">Speech recognition uses Chrome's built-in service, which sends your audio to Google. A local Whisper option will come later.</p>
+  <div class="row"><button class="btn sec press" id="forget">Forget key</button><button class="btn pri press" id="save">Done</button></div>
+</dialog>
+
+<script type="module">
+const $ = s => document.querySelector(s);
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const DEFAULT_BASE = '/api/founderos/public/v1';
+const store = {
+  get key(){ return localStorage.getItem('v.key') || '' },
+  get base(){ return localStorage.getItem('v.base') || DEFAULT_BASE },
+  get hf(){ return localStorage.getItem('v.hf') === '1' },
+  get voice(){ return localStorage.getItem('v.voice') || 'kokoro' },
+};
+
+// A pasted vapp://setup link gives the key and the server's path; a bare key keeps the default path.
+// The proxy forwards to the OS on this Mac, so only the path of base is used here.
+export function parseSetup(s){
+  s = s.trim();
+  if (!s) return null;
+  if (!s.includes('://')) return /^\S{8,}$/.test(s) ? { key: s, base: DEFAULT_BASE } : null;
+  try {
+    const u = new URL(s);
+    const key = u.searchParams.get('key'), base = u.searchParams.get('base');
+    if (!key) return null;
+    const b = base ? new URL(base) : null;
+    if (b && b.protocol !== 'http:' && b.protocol !== 'https:') return null;
+    return { key, base: b ? b.pathname.replace(/\/$/, '') : DEFAULT_BASE };
+  } catch { return null; }
+}
+
+/* ---------- state ---------- */
+const S = { orb:'idle', level:0, mic:null, out:null, turn:0, abort:null };
+let screen = 'ready'; // ready | setup | offline | key | mic
+function show(s, text){
+  screen = s;
+  for (const [id, sc] of [['p-setup','setup'],['p-off','offline'],['p-key','key'],['p-mic','mic']]) $('#'+id).hidden = s !== sc;
+  if (text && s === 'offline') $('#p-off-t').textContent = text;
+  if (text && s === 'key') $('#p-key-t').textContent = text;
+  if (text && s === 'mic') $('#p-mic-t').textContent = text;
+  const c = $('#conn');
+  c.className = 'chip' + (s === 'offline' ? ' bad' : s === 'setup' || s === 'key' ? ' warn' : '');
+  c.lastElementChild.textContent = s === 'offline' ? 'OS unreachable' : s === 'setup' ? 'Not set up' : s === 'key' ? 'Key refused' : 'This Mac';
+  render();
+}
+const LABEL = { idle:'Ready', listening:'Listening', thinking:'Thinking', speaking:'Speaking' };
+function setOrb(st){ S.orb = st; render(); }
+function render(){
+  const live = screen === 'offline' ? 'off' : S.orb;
+  const l = $('#slabel');
+  l.textContent = live === 'off' ? "Can't reach your OS" : LABEL[S.orb];
+  l.className = 'slabel c-' + (live === 'off' ? 'off' : S.orb);
+  $('#wave').classList.toggle('sp', S.orb === 'speaking');
+  $('#talk').classList.toggle('held', S.orb === 'listening');
+  $('#talk-t').textContent = S.orb === 'listening' ? (store.hf ? 'Listening, tap to stop' : 'Let go to send')
+    : S.orb === 'thinking' || S.orb === 'speaking' ? 'Stop' : store.hf ? 'Tap to talk' : 'Hold to talk';
+  $('#hfchip').hidden = !store.hf;
+  $('#hint').innerHTML = store.hf ? 'Tap <kbd>Space</kbd> or the orb to start; V listens again after each answer' : 'Hold <kbd>Space</kbd> or the orb, let go to send';
+}
+
+/* ---------- orb engine (round-2 design), driven by the real mic and voice levels ---------- */
+const orbEl = $('#orb');
+orbEl.innerHTML = '<span class="glow"></span><span class="ball"><i class="k3"></i><i class="k2"></i><i class="k1"></i><i class="k4"></i><span class="grain"></span><span class="rim"></span></span>';
+const [k3,k2,k1,k4] = orbEl.querySelectorAll('i');
+const O = { p: Math.random()*20, sp:.25, sc:1, lv:0, st:null };
+const SPEED = { idle:.22, listening:.55, thinking:1.5, speaking:.6, off:.06 };
+const hist = new Array(32).fill(0);
+$('#wave').innerHTML = '<b></b>'.repeat(24);
+const bars = [...$('#wave').children];
+function rms(an, buf){ an.getFloatTimeDomainData(buf); let s = 0; for (const v of buf) s += v*v; return Math.sqrt(s/buf.length); }
+const simVoice = t => Math.min(1, .12 + .7*Math.max(0, Math.sin(t*6.3)*Math.sin(t*1.7+.6)) + .18*Math.abs(Math.sin(t*15.1+Math.sin(t*2.3))));
+let last = performance.now(), frame = 0;
+function loop(now){
+  const dt = Math.min(.05, (now-last)/1000); last = now; const t = now/1000; frame++;
+  const live = screen === 'offline' ? 'off' : S.orb;
+  let lvl = 0;
+  if (live === 'listening' && S.mic) lvl = Math.min(1, rms(S.mic.an, S.mic.buf) * 7);
+  else if (live === 'speaking') lvl = S.out ? Math.min(1, rms(S.out.an, S.out.buf) * 5) : simVoice(t*1.15) * .9; // system voice gives no level
+  S.level += (lvl - S.level) * Math.min(1, dt*14);
+  if (frame % 2 === 0){ hist.shift(); hist.push(live === 'thinking' ? .18 + .14*Math.sin(t*5) : S.level); }
+  const k = RM ? .3 : 1;
+  if (live !== O.st){ orbEl.dataset.state = live; O.st = live; }
+  O.sp += (SPEED[live]*k - O.sp) * Math.min(1, dt*3);
+  O.lv += (S.level - O.lv) * Math.min(1, dt*10);
+  const target = live === 'listening' ? .96 + O.lv*.14*k : live === 'speaking' ? .98 + O.lv*.1*k
+    : live === 'thinking' ? .9 + .025*Math.sin(t*4)*k : live === 'off' ? .92 : 1 + .025*Math.sin(t*1.1 + O.p)*k;
+  O.sc += (target - O.sc) * Math.min(1, dt*8);
+  const p = (O.p += dt*O.sp);
+  orbEl.style.transform = `scale(${O.sc.toFixed(4)})`;
+  k1.style.transform = `translate(${(Math.cos(p*1.3)*9).toFixed(2)}%,${(Math.sin(p*1.7)*7).toFixed(2)}%)`;
+  k2.style.transform = `rotate(${(p*40).toFixed(2)}deg) scale(${(1+O.lv*.2).toFixed(3)})`;
+  k3.style.transform = `rotate(${(-p*28).toFixed(2)}deg)`;
+  if (live === 'thinking' || k4.style.transform) k4.style.transform = `rotate(${(p*90).toFixed(2)}deg)`;
+  const n = hist.length;
+  bars.forEach((b,i) => b.style.transform = `scaleY(${(.08 + hist[n-24+i]*(1 - Math.abs(i-11.5)/16)*.92).toFixed(3)})`);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* ---------- audio out ---------- */
+let ctx;
+function audio(){
+  if (!ctx){
+    ctx = new AudioContext();
+    const an = ctx.createAnalyser(); an.fftSize = 1024; an.connect(ctx.destination);
+    S.outNode = { an, buf: new Float32Array(an.fftSize) };
+  }
+  if (ctx.state === 'suspended') ctx.resume();
+  return ctx;
+}
+
+// Kokoro (af_heart, the phone's voice) in the browser; the system voice speaks until it is ready,
+// and takes over for good if Kokoro runs slower than real time on this Mac.
+const K = { tts:null, state:'off', note:'' };
+function voiceNote(){
+  const want = store.voice === 'kokoro';
+  const n = !want ? 'Speaking with the system voice.' : K.state === 'ready' ? 'Speaking with Kokoro.' : K.note;
+  $('#voicenote').textContent = n;
+  const chip = $('#voicechip');
+  chip.hidden = !want || K.state === 'ready';
+  chip.lastElementChild.textContent = K.state === 'slow' ? 'System voice: Kokoro too slow' : K.state === 'failed' ? 'System voice: Kokoro failed' : 'System voice while Kokoro loads';
+}
+async function loadKokoro(){
+  if (K.state !== 'off' || store.voice !== 'kokoro') return;
+  K.state = 'loading'; K.note = 'Kokoro is downloading (about 90 MB, once); the system voice speaks meanwhile.'; voiceNote();
+  try {
+    const { KokoroTTS } = await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm');
+    let pct = {};
+    K.tts = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', { dtype:'q8', device:'wasm',
+      progress_callback: e => { if (e.status === 'progress' && e.total){ pct[e.file] = [e.loaded, e.total];
+        const [a,b] = Object.values(pct).reduce(([x,y],[l,t]) => [x+l,y+t], [0,0]);
+        K.note = `Kokoro is downloading, ${Math.round(100*a/b)}%; the system voice speaks meanwhile.`; voiceNote(); } } });
+    K.state = 'ready'; K.note = '';
+  } catch (e) {
+    K.state = 'failed'; K.note = 'Kokoro could not load here (' + (e.message || e) + '), so the system voice speaks.';
+  }
+  voiceNote();
+}
+
+const Q = { items:[], playing:false, epoch:0, onEmpty:null, synth: Promise.resolve() };
+function speak(text){
+  const ep = Q.epoch;
+  let item;
+  if (store.voice === 'kokoro' && K.state === 'ready'){
+    const t0 = performance.now();
+    const p = Q.synth = Q.synth.then(() => ep === Q.epoch ? K.tts.generate(text, { voice:'af_heart' }) : null).then(a => {
+      if (a){ const took = (performance.now()-t0)/1000, dur = a.audio.length / a.sampling_rate;
+        if (took > dur * 1.5 && dur > 1){ K.state = 'slow'; K.note = `Kokoro took ${took.toFixed(1)} s for ${dur.toFixed(1)} s of speech here, so the system voice speaks.`; voiceNote(); } }
+      return a; }, () => null);
+    item = { text, wav: p };
+  } else item = { text, wav: null };
+  Q.items.push(item);
+  if (!Q.playing) play();
+}
+async function play(){
+  Q.playing = true;
+  const ep = Q.epoch;
+  while (Q.items.length && ep === Q.epoch){
+    const it = Q.items.shift();
+    setOrb('speaking');
+    const a = it.wav ? await it.wav : null;
+    if (ep !== Q.epoch) break;
+    if (a) await playWav(a, ep); else await sayWithSystem(it.text);
+    markSpoken(it.text);
+  }
+  Q.playing = false;
+  if (ep === Q.epoch && Q.onEmpty) Q.onEmpty();
+}
+function playWav(a, ep){
+  const c = audio();
+  const b = c.createBuffer(1, a.audio.length, a.sampling_rate); b.copyToChannel(a.audio, 0);
+  const src = c.createBufferSource(); src.buffer = b; src.connect(S.outNode.an);
+  S.out = S.outNode; Q.src = src;
+  return new Promise(res => { src.onended = () => { S.out = null; res(); }; src.start(); });
+}
+function sayWithSystem(text){
+  return new Promise(res => {
+    const u = new SpeechSynthesisUtterance(text);
+    const v = speechSynthesis.getVoices().find(v => /Samantha|Ava|Allison/.test(v.name)) || speechSynthesis.getVoices().find(v => v.lang === 'en-US');
+    if (v) u.voice = v;
+    u.onend = u.onerror = () => res();
+    speechSynthesis.speak(u);
+  });
+}
+function stopSpeaking(){
+  Q.epoch++; Q.items = []; Q.synth = Promise.resolve(); Q.onEmpty = null;
+  try { Q.src && Q.src.stop(); } catch {}
+  speechSynthesis.cancel(); S.out = null;
+}
+
+/* ---------- the server ---------- */
+async function call(method, path, body, accept){
+  const h = { Authorization: 'Bearer ' + store.key };
+  if (body) h['Content-Type'] = 'application/json';
+  if (accept) h.Accept = accept;
+  S.abort = new AbortController();
+  const r = await fetch(store.base + path, { method, headers: h, body: body && JSON.stringify(body), signal: S.abort.signal });
+  if (r.status === 502){
+    const j = await r.json().catch(() => ({}));
+    if (j.error === 'unreachable'){ show('offline', `Nothing answered at ${j.upstream}. Is the OS running on this Mac?`); throw new Halt(); }
+  }
+  if (r.status === 401 || r.status === 403){
+    const j = await r.json().catch(() => ({}));
+    show('key', `The OS said ${r.status}: ${j.error || 'no details'}. Make a new key in your OS and paste it in Options.`); throw new Halt();
+  }
+  if (screen === 'offline' || screen === 'key') show('ready');
+  return r;
+}
+class Halt extends Error {}
+
+async function* sse(r){
+  const rd = r.body.getReader(), dec = new TextDecoder();
+  let buf = '', total = 0;
+  for (;;){
+    const { value, done } = await rd.read();
+    if (done) break;
+    total += value.length;
+    if (total > 256*1024) throw new Error('The answer was too long.');
+    buf += dec.decode(value, { stream:true });
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0){
+      const block = buf.slice(0, i); buf = buf.slice(i+2);
+      let ev = 'message', data = '';
+      for (const line of block.split('\n')){
+        if (line.startsWith('event:')) ev = line.slice(6).trim();
+        else if (line.startsWith('data:')) data += line.slice(5).trim();
+      }
+      if (!data) continue; // ": ping"
+      try { yield [ev, JSON.parse(data)]; } catch {}
+    }
+  }
+}
+
+/* ---------- a turn ---------- */
+function clearAnswer(){ $('#a').textContent = ''; $('#meta').textContent = ''; }
+function addSentence(text, cls){
+  const s = document.createElement('span'); s.className = 'in' + (cls ? ' ' + cls : ''); s.textContent = text + ' ';
+  $('#a').append(s); $('#convo').scrollTop = 1e9;
+}
+function markSpoken(text){ for (const s of $('#a').children) if (s.textContent === text + ' ' && !s.classList.contains('done')){ s.classList.add('done'); break; } }
+
+async function ask(text){
+  if (!store.key){ show('setup'); return; }
+  const turn = ++S.turn;
+  stopSpeaking(); clearAnswer(); $('#cards').textContent = '';
+  $('#q').textContent = '“' + text + '”';
+  setOrb('thinking');
+  const t0 = performance.now(); let first = 0, n = 0;
+  Q.onEmpty = null;
+  try {
+    const r = await call('POST', '/assistant/ask', { text }, 'text/event-stream');
+    if (!r.ok){ const j = await r.json().catch(() => ({})); addSentence(`Server error ${r.status}: ${j.error || 'no details'}`, 'err'); return finish(turn); }
+    if (!(r.headers.get('content-type') || '').includes('text/event-stream')){
+      const j = await r.json();
+      for (const s of (j.text || '').match(/[^.!?]+[.!?]*\s*/g) || []) { addSentence(s.trim()); speak(s.trim()); n++; }
+    } else {
+      for await (const [ev, d] of sse(r)){
+        if (turn !== S.turn) return;
+        if (ev === 'sentence' && d.text){
+          if (!first){ first = performance.now() - t0; }
+          addSentence(d.text); speak(d.text); n++;
+        } else if (ev === 'error' && d.text) addSentence(d.text, 'err');
+        else if (ev === 'confirm' && d.id) confirmCard(d);
+        else if (ev === 'did' && d.id) didToast(d);
+      }
+    }
+    $('#meta').textContent = n ? `First sentence ${(first/1000 || 0).toFixed(1)} s · whole answer ${((performance.now()-t0)/1000).toFixed(1)} s` : '';
+  } catch (e) {
+    if (e instanceof Halt || e.name === 'AbortError' || turn !== S.turn) { if (turn === S.turn) setOrb('idle'); return; }
+    if (e instanceof TypeError) show('offline', 'This page lost its connection to V for Mac. Run v-mac again.');
+    else addSentence(e.message, 'err');
+  }
+  finish(turn);
+}
+function finish(turn){
+  if (turn !== S.turn) return;
+  const after = () => { if (turn !== S.turn) return; setOrb('idle'); if (store.hf && screen === 'ready') listen(); };
+  if (Q.playing || Q.items.length) Q.onEmpty = after; else after();
+}
+function stopAll(){ S.turn++; S.abort && S.abort.abort(); stopSpeaking(); stopListening(true); setOrb('idle'); }
+
+/* ---------- confirm cards and undo (shown when the OS sends them) ---------- */
+function confirmCard(d){
+  const c = d.card || {};
+  const el = document.createElement('section'); el.className = 'panel card';
+  el.innerHTML = '<h3></h3><div class="who"></div><div class="pv"></div><div class="flag" hidden>This includes text from outside. Check it before you confirm.</div><div class="row"><button class="btn pri press">Confirm</button><button class="btn sec press">Cancel</button></div><p class="small"></p>';
+  el.querySelector('h3').textContent = c.title || 'Confirm';
+  el.querySelector('.who').textContent = [c.recipient, c.channel].filter(Boolean).join(' · ');
+  el.querySelector('.pv').textContent = c.preview || '';
+  el.querySelector('.flag').hidden = !c.untrusted;
+  const [ok, no] = el.querySelectorAll('button'), note = el.querySelector('.small');
+  const until = Date.parse(d.expiresAt);
+  const tick = setInterval(() => {
+    const s = Math.round((until - Date.now())/1000);
+    if (!(s > 0)){ clearInterval(tick); ok.disabled = true; note.textContent = 'This expired. Ask again.'; }
+    else note.textContent = `Expires in ${s} s`;
+  }, 500);
+  no.onclick = () => { clearInterval(tick); el.remove(); };
+  ok.onclick = async () => {
+    ok.disabled = no.disabled = true; clearInterval(tick);
+    try {
+      const r = await call('POST', '/assistant/confirm/' + encodeURIComponent(d.id), { hash: d.hash });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok){ note.textContent = j.error || `Failed (${r.status})`; return; }
+      el.remove();
+      if (j.id) didToast(j); else if (j.text) addSentence(j.text);
+    } catch (e) { if (!(e instanceof Halt)) note.textContent = 'Failed: ' + e.message; }
+  };
+  $('#cards').append(el);
+}
+let toastTick;
+function didToast(d){
+  const until = Date.parse(d.undoUntil);
+  $('#toast-m').textContent = d.text || 'Done.';
+  $('#toast').hidden = false; clearInterval(toastTick);
+  const u = $('#toast-undo'); u.disabled = !(until > Date.now());
+  toastTick = setInterval(() => {
+    const s = Math.round((until - Date.now())/1000);
+    if (!(s > 0)){ clearInterval(toastTick); $('#toast').hidden = true; return; }
+    $('#toast-n').textContent = `0:${String(s).padStart(2,'0')}`;
+  }, 500);
+  u.onclick = async () => {
+    u.disabled = true;
+    try {
+      const r = await call('POST', '/assistant/undo/' + encodeURIComponent(d.id));
+      const j = await r.json().catch(() => ({}));
+      $('#toast-m').textContent = r.ok ? 'Undone.' : (j.error || `Undo failed (${r.status})`);
+    } catch {}
+    clearInterval(toastTick); setTimeout(() => { $('#toast').hidden = true; }, 2500);
+  };
+}
+
+/* ---------- ears: Chrome speech recognition, plus the mic level for the orb ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, heard = '', sendOnEnd = false, quiet = 0;
+async function openMic(){
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation:true, noiseSuppression:true } });
+    const c = audio(), an = c.createAnalyser(); an.fftSize = 1024;
+    c.createMediaStreamSource(st).connect(an);
+    S.mic = { st, an, buf: new Float32Array(an.fftSize) };
+    return true;
+  } catch (e) {
+    show('mic', e.name === 'NotAllowedError' ? undefined : `No microphone: ${e.message}`);
+    return false;
+  }
+}
+function closeMic(){ if (S.mic){ S.mic.st.getTracks().forEach(t => t.stop()); S.mic = null; } }
+async function listen(){
+  if (!store.key){ show('setup'); return; }
+  if (!SR){ show('mic', 'This browser has no speech recognition. Use Chrome.'); return; }
+  if (S.orb === 'listening') return;
+  stopAll();
+  if (screen === 'mic') show('ready');
+  setOrb('listening');
+  if (!await openMic()){ setOrb('idle'); return; }
+  if (S.orb !== 'listening'){ closeMic(); return; } // let go before the mic opened
+  heard = ''; sendOnEnd = true;
+  const mine = rec = new SR();
+  rec.lang = navigator.language || 'en-US';
+  rec.interimResults = true;
+  rec.continuous = !store.hf; // hands-free: Chrome ends the turn at a pause
+  rec.onresult = e => {
+    heard = [...e.results].map(r => r[0].transcript).join('').trim();
+    $('#q').textContent = heard ? '“' + heard + '”' : '';
+  };
+  rec.onerror = e => {
+    if (e.error === 'not-allowed') show('mic');
+    else if (e.error === 'network') show('mic', "Chrome's speech service can't be reached, so I can't hear you right now.");
+    else if (e.error === 'no-speech') sendOnEnd = false;
+  };
+  rec.onend = () => {
+    if (rec !== mine) return; // a recognizer that was cancelled
+    rec = null; closeMic();
+    if (S.orb !== 'listening') return;
+    if (sendOnEnd && heard){ quiet = 0; ask(heard); return; }
+    setOrb('idle');
+    // hands-free keeps listening through silence, but gives up after about half a minute of it
+    if (store.hf && sendOnEnd === false && screen === 'ready' && ++quiet < 4) setTimeout(() => { if (S.orb === 'idle' && store.hf) listen(); }, 300);
+  };
+  clearAnswer(); $('#q').textContent = '';
+  rec.start();
+}
+function stopListening(cancel){
+  if (cancel){ const r = rec; rec = null; if (r) r.abort(); closeMic(); return; }
+  if (rec) rec.stop(); else if (S.orb === 'listening') { closeMic(); setOrb('idle'); }
+}
+
+/* ---------- controls: hold (push-to-talk) or tap (hands-free) ---------- */
+function press(){ quiet = 0;
+  if (S.orb === 'thinking' || S.orb === 'speaking'){ stopAll(); return 'stopped'; }
+  if (store.hf){ if (S.orb === 'listening') stopListening(false); else listen(); return 'hf'; }
+  listen(); return 'hold';
+}
+function release(how){ if (how === 'hold' && S.orb === 'listening') stopListening(false); }
+for (const el of [$('#talk'), $('#orbbtn')]){
+  let how = null;
+  el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); how = press(); });
+  el.addEventListener('pointerup', () => { release(how); how = null; });
+  el.addEventListener('pointercancel', () => { release(how); how = null; });
+  el.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
+}
+let spaceHow = null;
+addEventListener('keydown', e => {
+  if (e.code !== 'Space' || e.repeat || $('#opts').open || e.target.closest('input,select,textarea')) return;
+  e.preventDefault(); spaceHow = press();
+});
+addEventListener('keyup', e => { if (e.code === 'Space' && spaceHow){ e.preventDefault(); release(spaceHow); spaceHow = null; } });
+
+/* ---------- options ---------- */
+function openOpts(){
+  $('#setup').value = '';
+  $('#keynote').textContent = store.key ? 'A key is saved in this browser. Paste a new one to replace it.' : 'No key yet.';
+  $('#hf').checked = store.hf; $('#voice').value = store.voice; voiceNote();
+  $('#opts').showModal();
+}
+$('#optsbtn').onclick = openOpts;
+document.querySelectorAll('[data-open-opts]').forEach(b => b.onclick = openOpts);
+$('#save').onclick = () => {
+  const v = $('#setup').value;
+  if (v.trim()){
+    const s = parseSetup(v);
+    if (!s){ $('#keynote').textContent = "That isn't a setup link or a key."; return; }
+    localStorage.setItem('v.key', s.key); localStorage.setItem('v.base', s.base);
+  }
+  localStorage.setItem('v.hf', $('#hf').checked ? '1' : '0');
+  localStorage.setItem('v.voice', $('#voice').value);
+  $('#setup').value = '';
+  $('#opts').close();
+  if (store.voice === 'kokoro') loadKokoro();
+  show(store.key ? 'ready' : 'setup');
+  if (store.key) greet();
+};
+$('#forget').onclick = () => { localStorage.removeItem('v.key'); localStorage.removeItem('v.base'); $('#opts').close(); show('setup'); };
+$('#retry').onclick = async () => { try { await call('GET', '/assistant/open'); greetFrom(null); } catch {} };
+
+/* ---------- the waiting item, when V opens ---------- */
+let opened = '';
+async function greet(){
+  if (!store.key) return;
+  try {
+    const r = await call('GET', '/assistant/open');
+    greetFrom(r);
+  } catch {}
+}
+async function greetFrom(r){
+  if (!r || r.status !== 200) return; // 204 nothing waiting, 404 an OS without it yet
+  const t = await r.text();
+  let j = {}; try { j = JSON.parse(t.slice(0, 4096)); } catch {}
+  if (!j.text) return;
+  opened = j.text;
+  $('#p-open-t').textContent = j.text;
+  $('#p-open').hidden = false;
+}
+$('#open-hear').onclick = () => { $('#p-open').hidden = true; audio(); clearAnswer(); $('#q').textContent = 'When you opened V'; addSentence(opened); speak(opened); Q.onEmpty = () => setOrb('idle'); };
+$('#open-not').onclick = () => { $('#p-open').hidden = true; };
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (hiddenAt && Date.now() - hiddenAt > 60_000 && S.orb === 'idle' && screen === 'ready') greet();
+});
+
+speechSynthesis.getVoices();
+show(store.key ? 'ready' : 'setup');
+voiceNote();
+if (store.key){ greet(); loadKokoro(); }
+window.V = { ask, parseSetup, state: () => ({ orb: S.orb, screen, kokoro: K.state }) }; // for checks from the console
+</script>
+</body>
+</html>
