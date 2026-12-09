@@ -46,12 +46,17 @@ struct VApp: App {
                     ModePicker(mode: $mode)
                 }
             }
-            .alert("Replace V's assistant server?", isPresented: Binding(get: { pendingSetup != nil }, set: { if !$0 { pendingSetup = nil } }),
+            .alert(SetupCode.isSetUp ? "Replace V's assistant server?" : "Set up V's assistant?",
+                   isPresented: Binding(get: { pendingSetup != nil }, set: { if !$0 { pendingSetup = nil } }),
                    presenting: pendingSetup) { s in
-                Button("Replace", role: .destructive) { SetupCode.save(s); pendingSetup = nil }
+                Button(SetupCode.isSetUp ? "Replace" : "Set up", role: .destructive) {
+                    SetupCode.save(s)
+                    pendingSetup = nil
+                    if mode.isEmpty { mode = "assistant" }
+                }
                 Button("Cancel", role: .cancel) { pendingSetup = nil }
             } message: { s in
-                Text("A setup link wants V to talk to \(s.host) instead of your current server. Only replace it if you just made this code in your own assistant.")
+                Text("This link connects V to \(s.host). Only accept it if you just made this code in your own assistant.")
             }
             .persistentSystemOverlays(mode == "dashboard" ? .hidden : .automatic)
             .statusBarHidden(mode == "dashboard")
@@ -59,13 +64,8 @@ struct VApp: App {
                 if url.scheme == "vapp", url.host == "setup" {
                     // A setup link opened from outside V (Camera app, a web page, a message): a first setup
                     // is saved; replacing an existing server always asks first, showing the new host.
-                    guard let s = SetupCode.parse(url) else { return }
-                    if SetupCode.isSetUp {
-                        pendingSetup = s
-                    } else {
-                        SetupCode.save(s)
-                        if mode.isEmpty { mode = "assistant" }
-                    }
+                    // A link from outside V (Camera app, web page, message) always asks first, naming the host.
+                    if let s = SetupCode.parse(url) { pendingSetup = s }
                 } else if url.scheme == "vapp", url.host == "mode" {
                     let m = url.lastPathComponent
                     mode = m == "choose" ? "" : m
@@ -117,6 +117,7 @@ final class Spike: ObservableObject {
             let m = KokoroAneManager(version: .v3)
             try await m.initialize(preloadVoices: ["af_heart"])
             tts = m
+            ackWav = try? await m.synthesize(text: "Mm-hm.", voice: "af_heart")
             log("load: \(Self.ms(t)) ms (first run includes download + compile)")
         } catch {
             log("load failed: \(error)")
@@ -126,6 +127,53 @@ final class Spike: ObservableObject {
     // Kokoro ANE has fixed input/decoder buckets: a long sentence crashed the app (a trap inside the
     // package, which do/catch can't stop), so text is spoken in short chunks, never one long input.
     // shortcut: 60 characters per chunk is a guess under the 240-frame bucket; tune from the timings.
+    // Streaming speech: sentences are queued as they arrive and spoken in order, the next chunk
+    // synthesised while the last plays. stopSpeaking() is barge-in: the queue and the audio stop now.
+    private var queue: [String] = []
+    private var draining = false
+    private var epoch = 0
+    var speaking: Bool { draining || player?.isPlaying == true }
+
+    func enqueue(_ text: String) {
+        queue.append(contentsOf: Self.chunks(text))
+        if !draining { Task { await drain() } }
+    }
+
+    // The ack: a short sound right after you let go, made once when the voice loads.
+    private var ackWav: Data?
+    private var ackPlayer: AVAudioPlayer?
+    func playAck() {
+        guard let ackWav, let p = try? AVAudioPlayer(data: ackWav) else { return }
+        p.play()
+        ackPlayer = p
+    }
+
+    func stopSpeaking() {
+        epoch += 1
+        queue.removeAll()
+        player?.stop()
+    }
+
+    // Waits until everything queued has been spoken (or stopped).
+    func finished() async {
+        while speaking { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    private func drain() async {
+        guard let tts else { return log("load first") }
+        draining = true
+        defer { draining = false }
+        let mine = epoch
+        while !queue.isEmpty, epoch == mine {
+            let part = queue.removeFirst()
+            guard let wav = try? await tts.synthesize(text: part, voice: "af_heart"), epoch == mine else { continue }
+            while player?.isPlaying == true, epoch == mine { try? await Task.sleep(for: .milliseconds(10)) }
+            guard epoch == mine, let p = try? AVAudioPlayer(data: wav) else { continue }
+            p.play()
+            player = p
+        }
+    }
+
     static func chunks(_ text: String, max: Int = 60) -> [String] {
         var out: [String] = []
         var cur = ""

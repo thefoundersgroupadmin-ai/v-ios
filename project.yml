@@ -12,6 +12,8 @@ packages:
     from: "0.17.7"
   PhoneBoxKit:
     path: vendor/phonebox/ios/PhoneBox/PhoneBoxKit
+  VCore:
+    path: VCore
 targets:
   V:
     type: application
@@ -26,12 +28,13 @@ targets:
       - package: FluidAudio
       - package: PhoneBoxKit
         product: PhoneBoxKit
+      - package: VCore
     info:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: V
-        CFBundleShortVersionString: "0.6.1"
-        CFBundleVersion: "7"
+        CFBundleShortVersionString: "0.7.0"
+        CFBundleVersion: "8"
         CFBundleURLTypes:
           - CFBundleURLName: app.vassistant.v
             CFBundleTypeRole: Editor
@@ -55,8 +58,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.vassistant.v
         PRODUCT_NAME: V
-        MARKETING_VERSION: "0.6.1"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "0.7.0"
+        CURRENT_PROJECT_VERSION: "8"
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"

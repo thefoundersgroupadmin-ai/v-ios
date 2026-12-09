@@ -12,6 +12,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Test V's parsers (setup links, answer stream)
+        run: swift test --package-path VCore
       - name: Fetch PhoneBox (MIT) at a pinned commit
         env:
           PHONEBOX_SHA: 2c9ce5a58237c8d8a8a9525d1ba45ff3b679e043

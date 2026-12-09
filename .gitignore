@@ -4,3 +4,4 @@ Payload/
 *.ipa
 vendor/
 Support/
+.build/

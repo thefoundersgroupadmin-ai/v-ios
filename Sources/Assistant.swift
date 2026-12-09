@@ -2,6 +2,7 @@ import AVFoundation
 import Security
 import Speech
 import SwiftUI
+import VCore
 
 // ASSISTANT mode: hold to talk -> on-device speech to text -> your assistant server -> spoken answer
 // (Kokoro, chunked). The server address and key are entered on the phone; the key lives in the Keychain.
@@ -29,18 +30,10 @@ enum KeyStore {
 // A setup code from your assistant server: vapp://setup?base=<url>&key=<key>. It fills the address
 // and the Keychain key; nothing else is accepted.
 enum SetupCode {
-    struct Setup: Equatable { let base: String, key: String; var host: String { URL(string: base)?.host ?? base } }
+    typealias Setup = VCore.Setup
+    static func parse(_ url: URL) -> Setup? { Setup.parse(url) }
 
-    static func parse(_ url: URL) -> Setup? {
-        guard url.scheme == "vapp", url.host == "setup",
-              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-              let base = items.first(where: { $0.name == "base" })?.value,
-              let key = items.first(where: { $0.name == "key" })?.value, !key.isEmpty,
-              let b = URL(string: base), b.scheme == "https" || b.scheme == "http", b.host != nil else { return nil }
-        return Setup(base: base, key: key)
-    }
-
-    // Whether V already talks to a server: a link from elsewhere must not silently replace it.
+    // Whether V already talks to a server.
     static var isSetUp: Bool { KeyStore.get() != nil || !AssistantAPI.base.isEmpty }
 
     static func save(_ s: Setup) {
@@ -60,11 +53,14 @@ struct AssistantError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-// The assistant server: POST {base}/assistant/ask {"text"} -> {"text"}; errors are {"error"}.
+// The assistant server. POST {base}/assistant/ask {"text"}: with Accept: text/event-stream the answer
+// streams as SSE (event: sentence {"text"} ... done {"turnId"}, or error {"text"}; unknown events and
+// ": ping" comments are ignored); without it, or from an older server, the reply is JSON {"text"}.
+// Errors before the stream are JSON {"error"} with an HTTP status.
 enum AssistantAPI {
     static var base: String { UserDefaults.standard.string(forKey: "v.base") ?? "" }
 
-    static func call(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
+    static func request(_ method: String, _ path: String, body: [String: Any]? = nil) throws -> URLRequest {
         guard let key = KeyStore.get(), !key.isEmpty, let url = URL(string: base.trimmingCharacters(in: .whitespaces) + path),
               url.scheme == "https" || url.scheme == "http" else {
             throw AssistantError(message: "Not set up: add the server address and key (long-press the top-right corner).")
@@ -76,29 +72,74 @@ enum AssistantAPI {
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
             r.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let data: Data, resp: URLResponse
-        do {
-            (data, resp) = try await URLSession.shared.data(for: r)
-        } catch {
-            throw AssistantError(message: "Can't reach the server at \(url.host ?? "?"): \(error.localizedDescription)")
-        }
+        return r
+    }
+
+    private static func failure(_ status: Int, _ data: Data) -> AssistantError {
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let said = json["error"] as? String ?? "no details"
+        return AssistantError(message: status == 401 || status == 403 ? "The key was refused (\(status)): \(said)" : "Server error \(status): \(said)")
+    }
+
+    private static func unreachable(_ r: URLRequest, _ error: Error) -> AssistantError {
+        AssistantError(message: "Can't reach the server at \(r.url?.host ?? "?"): \(error.localizedDescription)")
+    }
+
+    static func call(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
+        let r = try request(method, path, body: body)
+        let data: Data, resp: URLResponse
+        do { (data, resp) = try await URLSession.shared.data(for: r) } catch { throw unreachable(r, error) }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else {
-            let said = json["error"] as? String ?? "no details"
-            throw AssistantError(message: status == 401 || status == 403 ? "The key was refused (\(status)): \(said)" : "Server error \(status): \(said)")
+        guard (200..<300).contains(status) else { throw failure(status, data) }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    // Asks and hands each sentence to onSentence as it arrives. Cancelling the task closes the
+    // connection, which cancels the answer on the server (barge-in).
+    static func stream(_ text: String, onSentence: @escaping @MainActor (String) -> Void) async throws {
+        var r = try request("POST", "/assistant/ask", body: ["text": text])
+        r.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let bytes: URLSession.AsyncBytes, resp: URLResponse
+        do { (bytes, resp) = try await URLSession.shared.bytes(for: r) } catch { throw unreachable(r, error) }
+        let http = resp as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        if !(200..<300).contains(status) || !(http?.value(forHTTPHeaderField: "Content-Type") ?? "").contains("text/event-stream") {
+            var data = Data()
+            for try await b in bytes { data.append(b) }
+            guard (200..<300).contains(status) else { throw failure(status, data) }
+            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            guard let said = json["text"] as? String, !said.isEmpty else { throw AssistantError(message: "The server answered with nothing.") }
+            await onSentence(said) // an older server: one whole answer
+            return
         }
-        return json
+        var parser = AnswerStream()
+        for try await line in bytes.lines { // blank separators are skipped by .lines; data lines carry one-line JSON
+            switch parser.feed(line) {
+            case .sentence(let t): await onSentence(t)
+            case .error(let t): throw AssistantError(message: t)
+            case .done: return
+            case nil: continue // comments, tool, confirm and future events: not used by this build
+            }
+        }
+        try Task.checkCancellation()
+        throw AssistantError(message: "The answer was cut off before it finished.")
     }
 }
 
 @MainActor
 final class Listener: ObservableObject {
     @Published var heard = ""
+    var onEndOfTurn: (() -> Void)?
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    // Hands-free end of turn: speech, then 250 ms of quiet. shortcut: an energy threshold, not a VAD
+    // model (Silero / Smart Turn); tune or swap after the on-phone trials.
+    private var spoke = false
+    private var quietSince: ContinuousClock.Instant?
+    static let threshold: Float = 0.02
+    static let hangover: Duration = .milliseconds(250)
 
     func permitted() async -> String? {
         let speech = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
@@ -110,15 +151,24 @@ final class Listener: ObservableObject {
 
     func start() throws {
         heard = ""
+        spoke = false
+        quietSince = nil
         let s = AVAudioSession.sharedInstance()
-        try s.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .allowBluetooth])
+        try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
         try s.setActive(true)
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         if recognizer?.supportsOnDeviceRecognition == true { req.requiresOnDeviceRecognition = true } // stays on the phone
         request = req
         let input = engine.inputNode
-        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buf, _ in req.append(buf) }
+        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { [weak self] buf, _ in
+            req.append(buf)
+            guard let ch = buf.floatChannelData?[0], buf.frameLength > 0 else { return }
+            var sum: Float = 0
+            for i in 0..<Int(buf.frameLength) { sum += ch[i] * ch[i] }
+            let rms = (sum / Float(buf.frameLength)).squareRoot()
+            Task { @MainActor in self?.level(rms) }
+        }
         engine.prepare()
         try engine.start()
         task = recognizer?.recognitionTask(with: req) { [weak self] result, _ in
@@ -127,12 +177,28 @@ final class Listener: ObservableObject {
         }
     }
 
+    private func level(_ rms: Float) {
+        guard engine.isRunning else { return }
+        if rms > Self.threshold {
+            spoke = true
+            quietSince = nil
+        } else if spoke {
+            let now = ContinuousClock.now
+            if let q = quietSince {
+                if now - q >= Self.hangover { spoke = false; onEndOfTurn?() }
+            } else {
+                quietSince = now
+            }
+        }
+    }
+
     // Stops listening and returns what was heard (the last partial result if the final one is slow).
     func stop() async -> String {
+        guard engine.isRunning else { return heard }
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         request?.endAudio()
-        try? await Task.sleep(for: .milliseconds(400))
+        try? await Task.sleep(for: .milliseconds(300))
         task?.cancel()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         return heard.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -142,11 +208,14 @@ final class Listener: ObservableObject {
 struct AssistantView: View {
     @ObservedObject var spike: Spike
     @StateObject private var ear = Listener()
+    @AppStorage("v.handsfree") private var handsFree = false
     @State private var state = "Hold the button and talk."
     @State private var answer = ""
+    @State private var timings = ""
     @State private var talking = false
     @State private var working = false
     @State private var showOptions = false
+    @State private var turn: Task<Void, Never>?
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -157,18 +226,22 @@ struct AssistantView: View {
                 if !answer.isEmpty {
                     Text(answer).font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal)
                 }
+                if !timings.isEmpty { Text(timings).font(.caption2.monospaced()).foregroundStyle(.tertiary) }
                 Spacer()
                 Circle()
                     .fill(talking ? Color.red : Color.accentColor)
                     .frame(width: 120, height: 120)
-                    .overlay(Image(systemName: "mic.fill").font(.system(size: 40)).foregroundStyle(.white))
-                    .opacity(working ? 0.4 : 1)
+                    .overlay(Image(systemName: handsFree ? "waveform" : "mic.fill").font(.system(size: 40)).foregroundStyle(.white))
                     .gesture(DragGesture(minimumDistance: 0)
-                        .onChanged { _ in if !talking && !working { Task { await begin() } } }
-                        .onEnded { _ in if talking { Task { await finish() } } })
-                    .accessibilityLabel("Hold to talk")
-                Spacer().frame(height: 40)
+                        .onChanged { _ in if !talking { Task { await begin() } } }
+                        .onEnded { _ in if talking && !handsFree { Task { await finish() } } })
+                    .accessibilityLabel(handsFree ? "Tap to talk" : "Hold to talk")
+                Text(handsFree ? "Tap and talk; a short pause ends your turn." : "Hold to talk. Tap anywhere to stop V.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Spacer().frame(height: 30)
             }
+            .contentShape(Rectangle())
+            .onTapGesture { if working || spike.speaking { interrupt() } } // barge-in by tap
             Color.clear.frame(width: 80, height: 80).contentShape(Rectangle())
                 .onLongPressGesture(minimumDuration: 0.8) { showOptions = true }
                 .accessibilityLabel("Options").accessibilityAddTraits(.isButton)
@@ -178,11 +251,20 @@ struct AssistantView: View {
                 state = "Not set up: long-press the top-right corner to add the server address and key."
             }
             if !spike.ready { await spike.load() }
+            ear.onEndOfTurn = { if talking && handsFree { Task { await finish() } } }
         }
         .sheet(isPresented: $showOptions) { OptionsView(spike: spike) }
     }
 
+    private func interrupt() {
+        turn?.cancel() // closes the stream: the server stops the answer
+        spike.stopSpeaking()
+        working = false
+        state = "Stopped."
+    }
+
     private func begin() async {
+        if working || spike.speaking { interrupt() } // talking over V also stops it
         talking = true
         if let why = await ear.permitted() {
             talking = false
@@ -197,20 +279,34 @@ struct AssistantView: View {
 
     private func finish() async {
         talking = false
-        working = true
-        defer { working = false }
+        let released = ContinuousClock.now
+        spike.playAck()
         let text = await ear.stop()
-        guard !text.isEmpty else { state = "I didn't catch that. Hold the button while you talk."; return }
+        guard !text.isEmpty else { state = handsFree ? "Tap to talk again." : "I didn't catch that. Hold the button while you talk."; return }
         state = "“\(text)”\nThinking…"
         answer = ""
-        do {
-            let reply = try await AssistantAPI.call("POST", "/assistant/ask", body: ["text": text])
-            guard let said = reply["text"] as? String, !said.isEmpty else { state = "The server answered with nothing."; return }
-            answer = said
-            state = "“\(text)”"
-            await spike.speak(said)
-        } catch {
-            state = error.localizedDescription
+        timings = ""
+        working = true
+        turn = Task {
+            var first: Duration?
+            do {
+                try await AssistantAPI.stream(text) { sentence in
+                    if first == nil { first = ContinuousClock.now - released }
+                    answer += (answer.isEmpty ? "" : " ") + sentence
+                    spike.enqueue(sentence)
+                }
+                state = "“\(text)”"
+            } catch is CancellationError {
+                return
+            } catch {
+                if Task.isCancelled { return }
+                state = error.localizedDescription
+                spike.enqueue(error.localizedDescription)
+            }
+            working = false
+            if let first { timings = "release → first sentence \(first.components.seconds * 1000 + first.components.attoseconds / 1_000_000_000_000_000) ms" }
+            await spike.finished()
+            if handsFree && !Task.isCancelled { await begin() } // hands-free follow-up turn
         }
     }
 }
