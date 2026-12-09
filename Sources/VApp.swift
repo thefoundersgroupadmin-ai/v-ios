@@ -52,6 +52,8 @@ struct ModePicker: View {
             Button("Assistant: talk to V") { mode = "assistant" }.buttonStyle(.borderedProminent)
             Button("Dashboard: desk panels from the Mac") { mode = "dashboard" }.buttonStyle(.bordered)
             Text("Change later by opening vapp://mode/choose in Safari.").font(.footnote).foregroundStyle(.secondary)
+            Text("V \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))")
+                .font(.caption2.monospaced()).foregroundStyle(.tertiary)
         }
         .padding()
     }
@@ -165,7 +167,7 @@ struct SpikeView: View {
                     }
                 }
             }
-            .navigationTitle("V speed test")
+            .navigationTitle("V speed test \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")")
         }
     }
 }
