@@ -310,7 +310,20 @@ async function warmVoice(){
 }
 
 const Q = { items:[], playing:false, epoch:0, onEmpty:null, synth: Promise.resolve() };
+// Long sentences are spoken in clauses, so the first audio starts sooner and the next clause is made
+// while one plays. Only the last clause marks the sentence as spoken.
+export function clauses(text){
+  if (text.length <= 60) return [text];
+  const parts = text.match(/[^,;:—]+[,;:—]?\s*/g) || [text];
+  const out = [];
+  for (const p of parts){ if (out.length && (out.at(-1).length < 25 || p.trim().length < 12)) out[out.length-1] += p; else out.push(p); }
+  return out.map(x => x.trim()).filter(Boolean);
+}
 function speak(text){
+  const cs = clauses(text);
+  cs.forEach((c, i) => speakPart(c, i === cs.length - 1 ? text : null));
+}
+function speakPart(text, sentence){
   const ep = Q.epoch;
   // one request at a time, so the next sentence is made while this one plays
   const wav = Q.synth = Q.synth.then(async () => {
@@ -320,7 +333,7 @@ function speak(text){
     if (K.state !== 'ready'){ K.state = 'ready'; voiceNote(); }
     return audio().decodeAudioData(await r.arrayBuffer());
   }).catch(e => { voiceDown(e.message); return null; });
-  Q.items.push({ text, wav });
+  Q.items.push({ text: sentence, wav });
   if (!Q.playing) play();
 }
 async function play(){
@@ -331,7 +344,7 @@ async function play(){
     const b = await it.wav;
     if (ep !== Q.epoch) break;
     if (b){ setOrb('speaking'); await playBuffer(b); }
-    markSpoken(it.text);
+    if (it.text) markSpoken(it.text);
   }
   Q.playing = false;
   if (ep === Q.epoch && Q.onEmpty) Q.onEmpty();

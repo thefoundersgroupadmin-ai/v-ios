@@ -44,8 +44,15 @@ def kokoro():
     with _tts_lock:
         if _tts is None and _tts_err is None:
             try:
+                import onnxruntime as ort
                 from kokoro_onnx import Kokoro
-                _tts = Kokoro(os.path.join(HOME, "kokoro-v1.0.int8.onnx"), os.path.join(HOME, "voices-v1.0.bin"))
+                o = ort.SessionOptions()
+                # performance cores only: on an M2 the default (all 8 cores) was 3x slower under load
+                o.intra_op_num_threads = int(subprocess.run(["sysctl", "-n", "hw.perflevel0.physicalcpu"], capture_output=True, text=True).stdout or 4)
+                o.inter_op_num_threads = 1
+                sess = ort.InferenceSession(os.path.join(HOME, "kokoro-v1.0.int8.onnx"), o, providers=["CPUExecutionProvider"])
+                _tts = Kokoro.from_session(sess, os.path.join(HOME, "voices-v1.0.bin"))
+                _tts.create("Hi.", voice=VOICE, speed=1.0, lang="en-us")  # warm-up
             except Exception as e:  # not installed, or the files are missing
                 _tts_err = "%s: %s" % (type(e).__name__, e)
     return _tts
@@ -56,7 +63,9 @@ def speak_wav(text):
     if k is None:
         return None
     with _tts_lock:  # one sentence at a time: the model is not shared across threads
+        t0 = time.monotonic()
         samples, rate = k.create(text, voice=VOICE, speed=1.0, lang="en-us")
+        log("tts chars=%d synth_ms=%d audio_ms=%d" % (len(text), (time.monotonic() - t0) * 1000, len(samples) * 1000 // rate))
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(1)
@@ -64,6 +73,10 @@ def speak_wav(text):
         w.setframerate(rate)
         w.writeframes((samples.clip(-1, 1) * 32767).astype("<i2").tobytes())  # numpy array from kokoro-onnx
     return buf.getvalue()
+
+
+def log(msg):  # numbers only: never text, keys or headers
+    sys.stderr.write("%s %s\n" % (time.strftime("%H:%M:%S"), msg))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -124,7 +137,9 @@ class Handler(BaseHTTPRequestHandler):
         conn = http.client.HTTPConnection(UPSTREAM.hostname, UPSTREAM.port or 80, timeout=120)
         try:
             conn.request(self.command, self.path, body=body, headers=headers)
+            t_req = time.monotonic()
             r = conn.getresponse()
+            self.waited = (time.monotonic() - t_req) * 1000  # until the response headers
         except OSError:
             conn.close()
             msg = {"error": "unreachable", "upstream": "%s:%s" % (UPSTREAM.hostname, UPSTREAM.port)}
@@ -138,10 +153,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()  # no Content-Length: the body ends when the connection closes
             self.close_connection = True
+            t0, first = time.monotonic(), None
             while True:
                 chunk = r.read1(8192)
                 if not chunk:
                     break
+                if first is None and b"event: sentence" in chunk:
+                    first = time.monotonic() - t0
+                    log("ask first_sentence_ms=%d" % (first * 1000 + self.waited))
                 self.wfile.write(chunk)
                 self.wfile.flush()
         except (OSError, http.client.HTTPException):
@@ -160,6 +179,7 @@ def running():
 
 def main():
     if "--serve" in sys.argv:
+        threading.Thread(target=kokoro, daemon=True).start()  # load and warm the voice at launch
         ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
         return
     if not running():
