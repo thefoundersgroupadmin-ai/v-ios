@@ -63,16 +63,19 @@ struct VApp: App {
 
 struct ModePicker: View {
     @Binding var mode: String
+    @State private var showSpikes = false
     var body: some View {
         VStack(spacing: 24) {
             Text("What is this phone for?").font(.title2.bold())
             Button("Assistant: talk to V") { mode = "assistant" }.buttonStyle(.borderedProminent)
             Button("Dashboard: desk panels from the Mac") { mode = "dashboard" }.buttonStyle(.bordered)
+            Button("Spikes: ears, Ask V, timing") { showSpikes = true }.font(.footnote) // measurements, not a feature
             Text("Change later by opening vapp://mode/choose in Safari.").font(.footnote).foregroundStyle(.secondary)
             Text("V \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))")
                 .font(.caption2.monospaced()).foregroundStyle(.tertiary)
         }
         .padding()
+        .sheet(isPresented: $showSpikes) { SpikesView() }
     }
 }
 
