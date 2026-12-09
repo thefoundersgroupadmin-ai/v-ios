@@ -428,7 +428,7 @@ async function* sse(r){
 
 /* ---------- the conversation all your devices share: shown, never spoken ---------- */
 const ON = { iphone: 'On your iPhone' };
-let turns = [], liveTurn = '', catchUpN = 0; // liveTurn is still on screen as #q + #a, so it isn't listed twice
+let turns = [], liveTurn = '', liveListed = '', catchUpN = 0, shared = false; // liveTurn is still on screen as #q + #a, so it isn't listed twice
 function drawHistory(){
   const c = $('#convo'), atEnd = c.scrollHeight - c.scrollTop - c.clientHeight < 40;
   $('#hist').replaceChildren(...turns.filter(t => !liveTurn || t.turnId !== liveTurn).map(t => {
@@ -447,12 +447,16 @@ async function catchUp(){
   if (!store.key || !store.base){ turns = []; drawHistory(); return; }
   try {
     const r = await fetch(store.base + '/assistant/conversation', { headers: { Authorization: 'Bearer ' + store.key } });
+    if (n === catchUpN) shared = r.ok;
     if (!r.ok) return; // 404: a server without it yet
     const j = await r.json();
     if (n !== catchUpN || !Array.isArray(j.turns)) return;
     turns = j.turns;
-    // idle, and another device has moved on: this turn joins the list, in order
-    if (liveTurn && S.orb === 'idle' && turns.slice(0, -1).some(t => t.turnId === liveTurn)){ $('#q').textContent = ''; clearAnswer(); }
+    const at = liveTurn ? turns.findIndex(t => t.turnId === liveTurn) : -1;
+    if (at >= 0) liveListed = liveTurn;
+    // idle, and another device has moved on (this turn joins the list, in order) or forgotten this turn.
+    // Never listed isn't forgotten: some answers are never stored.
+    if (liveTurn && S.orb === 'idle' && (at >= 0 ? at < turns.length - 1 : liveListed === liveTurn)){ $('#q').textContent = ''; clearAnswer(); }
     else drawHistory();
   } catch {} // unreachable: the next turn says so
 }
@@ -775,6 +779,7 @@ async function greetFrom(r){
 $('#open-hear').onclick = () => { $('#p-open').hidden = true; audio(); clearAnswer(); $('#q').textContent = 'When you opened V'; addSentence(opened); speak(opened); Q.onEmpty = () => setOrb('idle'); };
 $('#open-not').onclick = () => { $('#p-open').hidden = true; };
 addEventListener('focus', catchUp);
+setInterval(() => { if (shared && !document.hidden && S.orb === 'idle') catchUp(); }, 30000); // left open: what other devices add or forget shows here too
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) catchUp();

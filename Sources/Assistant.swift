@@ -435,6 +435,8 @@ struct AssistantView: View {
     @State private var turn: Task<Void, Never>?
     @State private var shared: [SharedTurn] = [] // the conversation on all devices: shown, never spoken
     @State private var liveTurn = "" // the turn still on screen as state + answer, so it isn't listed twice
+    @State private var liveListed = "" // the live turn, once the server's list has had it
+    @State private var sharing = false // the server keeps a conversation (an older one doesn't)
     @State private var catchUpTask: Task<Void, Never>?
     @State private var cards: [ConfirmCard] = [] // actions waiting for a tap; a new turn or barge-in leaves them alone
     @State private var undo: (id: String, until: Date)?
@@ -573,6 +575,12 @@ struct AssistantView: View {
             if !spike.ready { await spike.load() }
             if talkAsked { talkNow() } else { await startWake() }
         }
+        .task { // left open: what other devices add or forget shows here too
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                if sharing, !talking, !working, !spike.speaking, UIApplication.shared.applicationState == .active { catchUp() }
+            }
+        }
         .onChange(of: talkAsked) { _, asked in if asked { talkNow() } }
         .onChange(of: wake) { _, on in
             if on { Task { await startWake() } } else {
@@ -624,9 +632,14 @@ struct AssistantView: View {
         guard KeyStore.get() != nil, !AssistantAPI.base.isEmpty else { shared = []; return }
         catchUpTask = Task {
             guard let turns = await AssistantAPI.conversation(), !Task.isCancelled else { return }
+            sharing = true
             shared = turns
-            // Idle, and another device has moved on: this turn joins the list, in order.
-            if !liveTurn.isEmpty, !talking, !working, !spike.speaking, turns.dropLast().contains(where: { $0.turnId == liveTurn }) {
+            let at = liveTurn.isEmpty ? nil : turns.lastIndex { $0.turnId == liveTurn }
+            if at != nil { liveListed = liveTurn }
+            // Idle, and another device has moved on (this turn joins the list, in order) or forgotten this turn.
+            // Never listed isn't forgotten: some answers are never stored.
+            let gone = at.map { $0 < turns.count - 1 } ?? (liveListed == liveTurn)
+            if !liveTurn.isEmpty, gone, !talking, !working, !spike.speaking {
                 (liveTurn, state, answer, timings) = ("", handsFree ? "Tap to talk." : "Hold the button and talk.", "", "")
             }
         }
