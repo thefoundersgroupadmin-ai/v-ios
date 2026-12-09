@@ -33,8 +33,9 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: V
-        CFBundleShortVersionString: "0.8.1"
-        CFBundleVersion: "12"
+        CFBundleShortVersionString: "0.8.2"
+        CFBundleVersion: "13"
+        NSFaceIDUsageDescription: V asks for Face ID before it runs an action you confirm while the phone is locked.
         CFBundleURLTypes:
           - CFBundleURLName: app.vassistant.v
             CFBundleTypeRole: Editor

@@ -25,6 +25,7 @@ public struct AnswerStream {
         case sentence(String)
         case error(String)
         case done(String)
+        case confirm(ConfirmCard)
     }
 
     // Limits, so a broken or hostile server can't fill the phone's memory or talk forever.
@@ -78,10 +79,50 @@ public struct AnswerStream {
             return .error(json["text"] as? String ?? "The assistant hit an error.")
         case "done":
             return .done(json["turnId"] as? String ?? "")
+        case "confirm":
+            return ConfirmCard(json).map { .confirm($0) }
         default:
             return nil
         }
     }
+}
+
+/// An action waiting for the owner (`event: confirm`): V shows it, reads it aloud and runs it only on a
+/// tap (Face ID when locked), never by voice. It is sent back as POST /assistant/confirm/{id} {"hash"}.
+public struct ConfirmCard: Equatable, Identifiable {
+    public let id: String
+    public let hash: String
+    public let expiresAt: Date
+    public let title: String
+    public let recipient: String?
+    public let channel: String?
+    public let preview: String?
+    public let untrusted: Bool
+
+    /// A card needs an id, a 64-hex hash, an RFC 3339 expiry and a title; anything else is dropped.
+    public init?(_ json: [String: Any]) {
+        guard let id = json["id"] as? String, !id.isEmpty, id.count <= 64,
+              id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }),
+              let hash = json["hash"] as? String, hash.count == 64, hash.allSatisfy(\.isHexDigit),
+              let exp = json["expiresAt"] as? String, let at = ISO8601DateFormatter().date(from: exp),
+              let card = json["card"] as? [String: Any],
+              let title = card["title"] as? String, !title.isEmpty else { return nil }
+        func text(_ k: String) -> String? { (card[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        self.id = id; self.hash = hash; self.expiresAt = at; self.title = title
+        recipient = text("recipient"); channel = text("channel"); preview = text("preview")
+        untrusted = card["untrusted"] as? Bool ?? false
+    }
+
+    /// What V says before the owner taps.
+    public var spoken: String {
+        var s = title
+        if let r = recipient { s += " to \(r)" }
+        if let c = channel { s += " by \(c)" }
+        if let p = preview { s += ": \(p)" }
+        return s + (s.last.map { ".!?".contains($0) } == true ? "" : ".") + " Tap to confirm."
+    }
+
+    public func expired(at now: Date = Date()) -> Bool { now >= expiresAt }
 }
 
 /// A phone-alert link, `vapp://alert/<kind>`: the alert app opens it on a tap. Any web page or message

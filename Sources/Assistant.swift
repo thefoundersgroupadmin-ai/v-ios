@@ -1,4 +1,5 @@
 import AVFoundation
+import LocalAuthentication
 import Security
 import Speech
 import SwiftUI
@@ -107,7 +108,8 @@ enum AssistantAPI {
 
     // Asks and hands each sentence to onSentence as it arrives. Cancelling the task closes the
     // connection, which cancels the answer on the server (barge-in).
-    static func stream(_ text: String, onSentence: @escaping @MainActor (String) -> Void) async throws {
+    static func stream(_ text: String, onSentence: @escaping @MainActor (String) -> Void,
+                       onCard: @escaping @MainActor (ConfirmCard) -> Void = { _ in }) async throws {
         var r = try request("POST", "/assistant/ask", body: ["text": text])
         r.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let bytes: URLSession.AsyncBytes, resp: URLResponse
@@ -131,8 +133,9 @@ enum AssistantAPI {
             switch parser.push(byte) {
             case .sentence(let t): await onSentence(t)
             case .error(let t): throw AssistantError(message: t)
+            case .confirm(let c): await onCard(c) // shown only; it runs on a tap, never from the stream
             case .done: return
-            case nil: continue // comments, tool, confirm and future events: not used by this build
+            case nil: continue // comments, tool and future events: not used by this build
             }
         }
         try Task.checkCancellation()
@@ -235,6 +238,8 @@ struct AssistantView: View {
     @State private var working = false
     @State private var showOptions = false
     @State private var turn: Task<Void, Never>?
+    @State private var cards: [ConfirmCard] = [] // actions waiting for a tap; a new turn or barge-in leaves them alone
+    @State private var undo: (id: String, until: Date)?
     @AppStorage("v.alertQuestion") private var alertQuestion = "" // set by a phone alert's link; asked only on a tap
 
     var body: some View {
@@ -259,6 +264,12 @@ struct AssistantView: View {
                             Button("Not now") { alertQuestion = "" }.buttonStyle(.bordered)
                         }
                     }.padding(.horizontal)
+                }
+                ForEach(cards) { card in cardView(card) }
+                if let u = undo {
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        if ctx.date < u.until { Button("Undo") { undoLast(u.id) }.buttonStyle(.bordered) }
+                    }
                 }
                 Spacer()
                 Circle()
@@ -293,6 +304,52 @@ struct AssistantView: View {
             }
         }
         .sheet(isPresented: $showOptions) { OptionsView(spike: spike) }
+    }
+
+    // A waiting action. It runs only when this button is tapped (with Face ID or the passcode when
+    // the phone is locked); nothing spoken, no barge-in and no new turn can confirm it.
+    private func cardView(_ card: ConfirmCard) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let expired = card.expired(at: ctx.date)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(card.title).font(.headline)
+                if let r = card.recipient { Text("To: \(r)" + (card.channel.map { " · \($0)" } ?? "")).font(.callout) }
+                if let p = card.preview { Text(p).font(.callout).foregroundStyle(.secondary).lineLimit(4) }
+                if card.untrusted { Text("This came after reading outside content (an email or a page).").font(.caption).foregroundStyle(.orange) }
+                HStack {
+                    Button(expired ? "Expired" : "Confirm") { Task { await confirm(card) } }
+                        .buttonStyle(.borderedProminent).disabled(expired)
+                    Button("Dismiss") { cards.removeAll { $0.id == card.id } }.buttonStyle(.bordered)
+                }
+            }
+            .padding().frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(Rectangle().stroke(.secondary.opacity(0.5)))
+            .opacity(expired ? 0.4 : 1)
+            .padding(.horizontal)
+        }
+    }
+
+    private func confirm(_ card: ConfirmCard) async {
+        if !UIApplication.shared.isProtectedDataAvailable { // locked: Face ID (or the passcode) first
+            let ok = (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Confirm: \(card.title)")) ?? false
+            guard ok else { state = "Not confirmed."; return }
+        }
+        cards.removeAll { $0.id == card.id }
+        do {
+            let out = try await AssistantAPI.call("POST", "/assistant/confirm/\(card.id)", body: ["hash": card.hash])
+            state = "Done: \(card.title)."
+            if let s = out["undoUntil"] as? String, let until = ISO8601DateFormatter().date(from: s) { undo = (card.id, until) }
+        } catch {
+            state = error.localizedDescription
+        }
+    }
+
+    private func undoLast(_ id: String) {
+        undo = nil
+        Task {
+            do { _ = try await AssistantAPI.call("POST", "/assistant/undo/\(id)", body: [:]); state = "Undone." }
+            catch { state = error.localizedDescription }
+        }
     }
 
     private func interrupt() {
@@ -339,6 +396,10 @@ struct AssistantView: View {
                     if first == nil { first = ContinuousClock.now - released }
                     answer += (answer.isEmpty ? "" : " ") + sentence
                     spike.enqueue(sentence)
+                } onCard: { card in
+                    cards.removeAll { $0.expired() }
+                    cards.append(card)
+                    spike.enqueue(card.spoken)
                 }
                 state = "“\(text)”"
                 answered = true
