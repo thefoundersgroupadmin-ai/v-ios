@@ -3,10 +3,12 @@ sent anywhere; before the wake word only the last two seconds are held, in memor
 
 Models (README) in ~/.v-mac/wake: a sherpa-onnx keyword spotter, the Silero VAD and Moonshine tiny.
 """
+import contextlib
 import glob
 import os
 import queue
 import re
+import subprocess
 import threading
 import time
 
@@ -15,6 +17,7 @@ import sherpa_onnx
 
 RATE = 16000
 DIR = os.path.expanduser("~/.v-mac/wake")
+MIC = os.path.expanduser("~/.v-mac/mic")  # mic.swift, built; without it V hears its own voice too
 # How the spotter's tokens spell it ("V" and "VEE"). Measured 9 Dec: lower thresholds only added false wakes.
 KEYWORDS = "▁HE Y ▁ V\n▁HE Y ▁ VE E\n"
 THRESHOLD, SCORE = 0.02, 4.0
@@ -161,21 +164,45 @@ class Mic:
         with self.one:  # off then straight on again: the old one lets go of the microphone first
             self._listen()
 
-    def _listen(self):
+    @staticmethod
+    @contextlib.contextmanager
+    def _clean(put):
+        """The microphone with Apple's echo cancelling (mic.swift): V's own voice is taken out of it."""
+        p = subprocess.Popen([MIC], stdout=subprocess.PIPE)
+
+        def read():
+            while data := p.stdout.read(RATE // 10 * 4):
+                put(np.frombuffer(data[:len(data) // 4 * 4], "float32"))
+        threading.Thread(target=read, daemon=True).start()
+        try:
+            yield
+        finally:
+            p.terminate()
+            p.wait()
+
+    @staticmethod
+    def _plain(put):
         import sounddevice as sd
+        sd._terminate(); sd._initialize()  # PortAudio only sees a new default microphone after this
+        return sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=RATE // 10,
+                              callback=lambda data, *_: put(data[:, 0].copy()))
+
+    def _listen(self):
+        clean = os.path.exists(MIC)
         while self.on:
+            worked = False
             q, silent, told = queue.Queue(maxsize=100), 0.0, False
 
-            def got(data, *_):
+            def got(x):
                 try:
-                    q.put_nowait(data[:, 0].copy())
+                    q.put_nowait(x)
                 except queue.Full:
                     pass  # the Mac is too busy: drop sound rather than fall behind
             try:
-                sd._terminate(); sd._initialize()  # PortAudio only sees a new default microphone after this
-                with sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=RATE // 10, callback=got):
+                with (self._clean if clean else self._plain)(got):
                     while self.on:
-                        x = q.get(timeout=3)  # queue.Empty: the microphone went away
+                        x = q.get(timeout=3 if worked else 10)  # queue.Empty: the microphone went away
+                        worked = True
                         # A refused microphone is not an error to macOS: it sends exact zeros.
                         silent = 0.0 if np.any(x) else silent + len(x) / RATE
                         if silent > 3 and not told:
@@ -186,7 +213,7 @@ class Mic:
                             self.emit("problem", {"text": ""})
                         self.ears.feed(x)
             except queue.Empty:
-                pass
+                clean = clean and worked  # it never gave any sound: use the microphone as it is
             except Exception as e:
                 self.emit("problem", {"text": "The microphone stopped: %s" % e})
                 time.sleep(3)

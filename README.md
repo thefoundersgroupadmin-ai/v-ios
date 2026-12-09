@@ -18,6 +18,7 @@ Kokoro voice as the phone (af_heart) through kokoro-onnx. Setup, once:
 it. It also needs, once:
 
     uv pip install -p ~/.v-mac/venv/bin/python sherpa-onnx==2.0.4 sounddevice==0.5.6
+    swiftc -O mac/mic.swift -o ~/.v-mac/mic   # Apple's echo cancelling, so "Hey V" can interrupt V
     # unpacked into ~/.v-mac/wake, from https://github.com/k2-fsa/sherpa-onnx/releases
     #   kws-models: sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2 (Apache-2.0)
     #   asr-models: sherpa-onnx-moonshine-tiny-en-int8.tar.bz2 (MIT), silero_vad.onnx (MIT)

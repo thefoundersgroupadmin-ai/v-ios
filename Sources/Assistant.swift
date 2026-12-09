@@ -203,14 +203,25 @@ final class Listener: ObservableObject {
         return nil
     }
 
+    // Newer iPhones (iOS 18.2+) take V's own voice out of the microphone, so it can be interrupted.
+    private static func openSession() throws {
+        let s = AVAudioSession.sharedInstance()
+        let options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetooth]
+        try s.setCategory(.playAndRecord, mode: .default, options: options)
+        if #available(iOS 18.2, *), s.isEchoCancelledInputAvailable, (try? s.setPrefersEchoCancelledInput(true)) != nil {
+            // it only works in the default mode
+        } else {
+            try s.setCategory(.playAndRecord, mode: .voiceChat, options: options)
+        }
+        try s.setActive(true)
+    }
+
     func start() throws {
         heard = ""
         spoke = false
         quietSince = nil
         startedAt = .now
-        let s = AVAudioSession.sharedInstance()
-        try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
-        try s.setActive(true)
+        try Self.openSession()
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         if recognizer?.supportsOnDeviceRecognition == true { req.requiresOnDeviceRecognition = true } // stays on the phone
@@ -258,9 +269,7 @@ final class Listener: ObservableObject {
         guard recognizer?.supportsOnDeviceRecognition == true else {
             throw AssistantError(message: "This phone can't recognise speech by itself, so \u{201C}Hey V\u{201D} stays off.")
         }
-        let s = AVAudioSession.sharedInstance()
-        try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
-        try s.setActive(true)
+        try Self.openSession()
         let input = engine.inputNode
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { [weak self, feed] buf, _ in
