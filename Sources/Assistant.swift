@@ -296,7 +296,10 @@ struct AssistantView: View {
                                 let said = openNote
                                 openNote = ""
                                 answer = said
-                                spike.enqueue(said)
+                                Task { // the voice may not be loaded yet on first use
+                                    if !spike.ready { await spike.load() }
+                                    spike.enqueue(said)
+                                }
                             }.buttonStyle(.borderedProminent)
                             Button("Not now") { openNote = "" }.buttonStyle(.bordered)
                         }
@@ -393,7 +396,7 @@ struct AssistantView: View {
         do {
             let out = try await AssistantAPI.call("POST", "/assistant/confirm/\(card.id)", body: ["hash": card.hash])
             state = "Done: \(card.title)."
-            if let s = out["undoUntil"] as? String, let until = ISO8601DateFormatter().date(from: s) { undo = (card.id, until) }
+            if let s = out["undoUntil"] as? String, let until = parseInstant(s) { undo = (card.id, until) }
         } catch {
             state = error.localizedDescription
         }
