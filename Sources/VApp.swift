@@ -48,7 +48,9 @@ struct VApp: App {
             .persistentSystemOverlays(mode == "dashboard" ? .hidden : .automatic)
             .statusBarHidden(mode == "dashboard")
             .onOpenURL { url in
-                if url.scheme == "vapp", url.host == "mode" {
+                if url.scheme == "vapp", url.host == "setup" {
+                    if SetupCode.apply(url), mode.isEmpty { mode = "assistant" } // scanned with the Camera app
+                } else if url.scheme == "vapp", url.host == "mode" {
                     let m = url.lastPathComponent
                     mode = m == "choose" ? "" : m
                 } else {

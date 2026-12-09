@@ -26,6 +26,21 @@ enum KeyStore {
     static func clear() { SecItemDelete(query as CFDictionary) }
 }
 
+// A setup code from your assistant server: vapp://setup?base=<url>&key=<key>. It fills the address
+// and the Keychain key; nothing else is accepted.
+enum SetupCode {
+    static func apply(_ url: URL) -> Bool {
+        guard url.scheme == "vapp", url.host == "setup",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let base = items.first(where: { $0.name == "base" })?.value,
+              let key = items.first(where: { $0.name == "key" })?.value, !key.isEmpty,
+              let b = URL(string: base), b.scheme == "https" || b.scheme == "http", b.host != nil else { return false }
+        UserDefaults.standard.set(base, forKey: "v.base")
+        KeyStore.set(key)
+        return true
+    }
+}
+
 struct AssistantError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -194,28 +209,41 @@ struct OptionsView: View {
     @State private var key = ""
     @State private var hasKey = KeyStore.get() != nil
     @State private var check = ""
+    @State private var scanning = false
+
+    private func test() async {
+        check = "Checking…"
+        do { _ = try await AssistantAPI.call("GET", "/assistant/numbers"); check = "Connected." }
+        catch { check = error.localizedDescription }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Button("Scan setup code") { scanning = true }
+                } footer: { Text("Your assistant server shows a setup code; scanning it fills in the address and key.") }
                 Section("Assistant server") {
                     TextField("https://… up to /public/v1", text: $base)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField(hasKey ? "Key saved (type to replace)" : "API key", text: $key)
                     Button("Save key") { KeyStore.set(key); key = ""; hasKey = true }.disabled(key.isEmpty)
                     if hasKey { Button("Forget key", role: .destructive) { KeyStore.clear(); hasKey = false } }
-                    Button("Test connection") {
-                        Task {
-                            check = "Checking…"
-                            do { _ = try await AssistantAPI.call("GET", "/assistant/numbers"); check = "Connected." }
-                            catch { check = error.localizedDescription }
-                        }
-                    }
+                    Button("Test connection") { Task { await test() } }
                     if !check.isEmpty { Text(check).font(.footnote) }
                 }
                 Section("Voice") { NavigationLink("Speed test") { SpikeView(spike: spike) } }
                 Section { Button("Change this phone's mode") { mode = ""; dismiss() } }
                 Section { Text(VApp.version).font(.caption.monospaced()).foregroundStyle(.secondary) }
+            }
+            .sheet(isPresented: $scanning) {
+                QRScannerSheet(onResult: { text in
+                    scanning = false
+                    guard let url = URL(string: text), SetupCode.apply(url) else { check = "That isn't a V setup code."; return }
+                    base = UserDefaults.standard.string(forKey: "v.base") ?? ""
+                    hasKey = true
+                    Task { await test() }
+                }, onCancel: { scanning = false })
             }
             .navigationTitle("Options")
             .toolbar { Button("Done") { dismiss() } }
