@@ -153,3 +153,25 @@ final class InstantTests: XCTestCase {
         XCTAssertEqual(id, "0b6c1f6e-1111-4c2a-9d6e-2f1a3b4c5d6e")
     }
 }
+
+final class SharedTurnTests: XCTestCase {
+    func testTurnsParseAndABrokenOneIsDropped() {
+        let d = Data(#"{"turns":[{"id":7,"turnId":"t7","device":"mac","question":"Q","answer":"A","at":"2026-12-09T18:40:00Z"},{"id":8,"question":"no answer"}],"more":false}"#.utf8)
+        let t = SharedTurn.parse(d)
+        XCTAssertEqual(t?.map(\.id), [7])
+        XCTAssertEqual(t?.first?.turnId, "t7")
+    }
+
+    func testEmptyIsNotTheSameAsUnreadable() {
+        XCTAssertEqual(SharedTurn.parse(Data(#"{"turns":[]}"#.utf8)), [])
+        XCTAssertNil(SharedTurn.parse(Data(#"{"error":"no"}"#.utf8)))
+        XCTAssertNil(SharedTurn.parse(Data("<html>".utf8)))
+    }
+
+    func testOnlyTheOtherDeviceIsLabelled() {
+        func on(_ d: String) -> String? { SharedTurn(id: 1, turnId: "", device: d, question: "", answer: "").label(on: "iphone") }
+        XCTAssertEqual(on("mac"), "On your Mac")
+        XCTAssertNil(on("iphone"))
+        XCTAssertNil(on("other"))
+    }
+}

@@ -28,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.realpath(__file__))
 PORT = int(os.environ.get("V_MAC_PORT", "8790"))
 UPSTREAM = urllib.parse.urlsplit(os.environ.get("V_MAC_UPSTREAM", "http://127.0.0.1:8801"))
-PASS_REQ = ("authorization", "content-type", "accept")
+PASS_REQ = ("authorization", "content-type", "accept", "x-v-device")
 PASS_RESP = ("content-type", "cache-control", "retry-after")
 MAX_BODY = 1 << 20
 HOME = os.path.expanduser("~/.v-mac")

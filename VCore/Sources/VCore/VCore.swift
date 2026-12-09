@@ -132,6 +132,32 @@ public struct ConfirmCard: Equatable, Identifiable {
     public func expired(at now: Date = Date()) -> Bool { now >= expiresAt }
 }
 
+/// One finished question and answer of the conversation all of the owner's devices share
+/// (GET /assistant/conversation, oldest first). Shown only: never spoken, never acted on.
+public struct SharedTurn: Equatable, Identifiable {
+    public let id: Int
+    public let turnId: String
+    public let device: String
+    public let question: String
+    public let answer: String
+
+    /// "On your Mac" for a turn from another device; nil for this device's own or an unknown one.
+    public func label(on this: String) -> String? {
+        guard device != this else { return nil }
+        return ["mac": "On your Mac", "iphone": "On your iPhone"][device]
+    }
+
+    /// nil when the reply isn't a conversation; a turn missing a part is dropped, the rest are kept.
+    public static func parse(_ data: Data) -> [SharedTurn]? {
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let rows = json["turns"] as? [[String: Any]] else { return nil }
+        return rows.compactMap { r in
+            guard let id = r["id"] as? Int, let q = r["question"] as? String, let a = r["answer"] as? String else { return nil }
+            return SharedTurn(id: id, turnId: r["turnId"] as? String ?? "", device: r["device"] as? String ?? "", question: q, answer: a)
+        }
+    }
+}
+
 /// A phone-alert link, `vapp://alert/<kind>`: the alert app opens it on a tap. Any web page or message
 /// can open a vapp:// link too, so only the five alert kinds are accepted and each becomes a fixed,
 /// read-only question that V shows first and asks only when the owner taps.

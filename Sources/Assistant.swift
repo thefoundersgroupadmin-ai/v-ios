@@ -79,6 +79,7 @@ enum AssistantAPI {
         var r = URLRequest(url: url, timeoutInterval: 90)
         r.httpMethod = method
         r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        r.setValue("iphone", forHTTPHeaderField: "X-V-Device") // a label for the shared conversation, nothing more
         if let body {
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
             r.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -115,6 +116,14 @@ enum AssistantAPI {
         return text
     }
 
+    // What was said on any of the owner's devices. nil: unreachable, or a server without it yet (404).
+    static func conversation() async -> [SharedTurn]? {
+        guard let r = try? request("GET", "/assistant/conversation"),
+              let (data, resp) = try? await URLSession.shared.data(for: r),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return SharedTurn.parse(data)
+    }
+
     static func call(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
         let r = try request(method, path, body: body)
         let data: Data, resp: URLResponse
@@ -128,7 +137,8 @@ enum AssistantAPI {
     // connection, which cancels the answer on the server (barge-in).
     static func stream(_ text: String, onSentence: @escaping @MainActor (String) -> Void,
                        onCard: @escaping @MainActor (ConfirmCard) -> Void = { _ in },
-                       onDid: @escaping @MainActor (String, Date) -> Void = { _, _ in }) async throws {
+                       onDid: @escaping @MainActor (String, Date) -> Void = { _, _ in },
+                       onDone: @escaping @MainActor (String) -> Void = { _ in }) async throws {
         var r = try request("POST", "/assistant/ask", body: ["text": text])
         r.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let bytes: URLSession.AsyncBytes, resp: URLResponse
@@ -154,7 +164,7 @@ enum AssistantAPI {
             case .error(let t): throw AssistantError(message: t)
             case .confirm(let c): await onCard(c) // shown only; it runs on a tap, never from the stream
             case .did(let id, let until): await onDid(id, until) // already said as a sentence: just offer Undo
-            case .done: return
+            case .done(let turnId): await onDone(turnId); return
             case nil: continue // comments, tool and future events: not used by this build
             }
         }
@@ -261,6 +271,9 @@ struct AssistantView: View {
     @State private var working = false
     @State private var showOptions = false
     @State private var turn: Task<Void, Never>?
+    @State private var shared: [SharedTurn] = [] // the conversation on all devices: shown, never spoken
+    @State private var liveTurn = "" // the turn still on screen as state + answer, so it isn't listed twice
+    @State private var catchUpTask: Task<Void, Never>?
     @State private var cards: [ConfirmCard] = [] // actions waiting for a tap; a new turn or barge-in leaves them alone
     @State private var undo: (id: String, until: Date)?
     @AppStorage("v.alertQuestion") private var alertQuestion = "" // set by a phone alert's link; asked only on a tap
@@ -268,7 +281,7 @@ struct AssistantView: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             VStack(spacing: 20) {
-                Spacer()
+                if listed.isEmpty { Spacer() } else { history }
                 Text(talking ? (ear.heard.isEmpty ? "Listening…" : ear.heard) : state)
                     .font(.title3).multilineTextAlignment(.center).padding(.horizontal)
                 if !answer.isEmpty {
@@ -296,6 +309,7 @@ struct AssistantView: View {
                                 let said = openNote
                                 openNote = ""
                                 answer = said
+                                liveTurn = ""
                                 Task { // the voice may not be loaded yet on first use
                                     if !spike.ready { await spike.load() }
                                     spike.enqueue(said)
@@ -334,6 +348,7 @@ struct AssistantView: View {
             // On open (from the background, not a pulled-down notification centre), V offers the held
             // top item (item 191). The server hands it out once, so nothing is fetched mid-turn.
             if phase == .background { wasInBackground = true }
+            if phase == .active { catchUp() }
             guard phase == .active, wasInBackground else { return }
             wasInBackground = false
             guard KeyStore.get() != nil, !AssistantAPI.base.isEmpty, !talking, !working, !spike.speaking else { return }
@@ -343,6 +358,7 @@ struct AssistantView: View {
                 guard handsFree else { openNote = said; return } // never talks out loud uninvited
                 if !spike.ready { await spike.load() }
                 answer = said
+                liveTurn = ""
                 spike.enqueue(said)
                 await spike.finished()
                 if !talking { await begin() } // then listen
@@ -361,7 +377,42 @@ struct AssistantView: View {
                 state = "Paused after 30 seconds of quiet. Tap to talk."
             }
         }
-        .sheet(isPresented: $showOptions) { OptionsView(spike: spike) }
+        .sheet(isPresented: $showOptions, onDismiss: { // the key may have changed, or the conversation been cleared
+            shared = []
+            catchUp()
+        }) { OptionsView(spike: spike) }
+    }
+
+    private var listed: [SharedTurn] { shared.filter { liveTurn.isEmpty || $0.turnId != liveTurn } }
+
+    private var history: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                ForEach(listed) { t in
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let l = t.label(on: "iphone") { Text(l).font(.caption2).foregroundStyle(.tint) }
+                        Text(verbatim: t.question).font(.footnote).foregroundStyle(.secondary)
+                        Text(verbatim: t.answer).font(.callout)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding()
+        }
+        .defaultScrollAnchor(.bottom)
+    }
+
+    // Replaces the list with what the server has now, so a clear or an erase elsewhere shows here too.
+    private func catchUp() {
+        catchUpTask?.cancel()
+        guard KeyStore.get() != nil, !AssistantAPI.base.isEmpty else { shared = []; return }
+        catchUpTask = Task {
+            guard let turns = await AssistantAPI.conversation(), !Task.isCancelled else { return }
+            shared = turns
+            // Idle, and another device has moved on: this turn joins the list, in order.
+            if !liveTurn.isEmpty, !talking, !working, !spike.speaking, turns.dropLast().contains(where: { $0.turnId == liveTurn }) {
+                (liveTurn, state, answer, timings) = ("", handsFree ? "Tap to talk." : "Hold the button and talk.", "", "")
+            }
+        }
     }
 
     // A waiting action. It runs only when this button is tapped (with Face ID or the passcode when
@@ -444,6 +495,7 @@ struct AssistantView: View {
     private func ask(_ text: String, released: ContinuousClock.Instant) {
         state = "“\(text)”\nThinking…"
         answer = ""
+        liveTurn = ""
         timings = ""
         working = true
         turn = Task {
@@ -460,9 +512,12 @@ struct AssistantView: View {
                     spike.enqueue(card.spoken)
                 } onDid: { id, until in
                     undo = (id, until)
+                } onDone: { turnId in
+                    liveTurn = turnId
                 }
                 state = "“\(text)”"
                 answered = true
+                catchUp()
             } catch is CancellationError {
                 return
             } catch {
@@ -489,6 +544,13 @@ struct OptionsView: View {
     @State private var hasKey = KeyStore.get() != nil
     @State private var check = ""
     @State private var scanning = false
+    @State private var clearing = false
+    @State private var cleared = ""
+
+    private func clearConversation() async {
+        do { _ = try await AssistantAPI.call("DELETE", "/assistant/conversation"); cleared = "Cleared on all your devices." }
+        catch { cleared = error.localizedDescription }
+    }
 
     private func test() async {
         check = "Checking…"
@@ -514,6 +576,13 @@ struct OptionsView: View {
                 Section("Voice") {
                     Toggle("Hands-free: tap once, a short pause ends your turn", isOn: $handsFree)
                     NavigationLink("Speed test") { SpikeView(spike: spike) }
+                }
+                Section("Conversation") {
+                    Button("Clear conversation", role: .destructive) { clearing = true }.disabled(!hasKey)
+                        .confirmationDialog("Clear the conversation on all your devices? This can't be undone.", isPresented: $clearing, titleVisibility: .visible) {
+                            Button("Clear", role: .destructive) { Task { await clearConversation() } }
+                        }
+                    if !cleared.isEmpty { Text(cleared).font(.footnote) }
                 }
                 Section { Button("Change this phone's mode") { mode = ""; dismiss() } }
                 Section { Text(VApp.version).font(.caption.monospaced()).foregroundStyle(.secondary) }

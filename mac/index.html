@@ -65,8 +65,14 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .wave.sp{color:var(--speak)}
 .wave b{width:3px;height:100%;border-radius:2px;background:currentColor;transform:scaleY(.08)}
 
-.convo{width:100%;flex:1;min-height:0;display:flex;flex-direction:column;justify-content:flex-end;gap:8px;padding:16px 0 12px;overflow-y:auto;
+.convo{width:100%;flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:16px 0 12px;overflow-y:auto;
   -webkit-mask-image:linear-gradient(transparent,#000 24px);mask-image:linear-gradient(transparent,#000 24px)}
+.convo::before{content:"";margin-top:auto} /* sits at the bottom, and still scrolls up (flex-end would not) */
+.hist{display:flex;flex-direction:column;gap:16px;margin-bottom:8px}
+.hist:empty{display:none}
+.hist .on{font-size:11px;color:var(--listen)}
+.hist .hq{font-size:13px;color:var(--t3)}
+.hist .ha{font-size:15px;line-height:1.45;color:var(--t2)}
 .q{font-size:13px;color:var(--t3);min-height:18px}
 .a{font-size:17px;line-height:1.45;font-weight:500;letter-spacing:-.01em}
 .a span{transition:color 800ms var(--settle)}
@@ -135,6 +141,7 @@ dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
   <div class="wave" id="wave" aria-hidden="true"></div>
 
   <div class="convo" id="convo">
+    <div class="hist" id="hist" aria-label="Earlier, on all your devices"></div>
     <section class="panel" id="p-setup" hidden>
       <h3>Connect V to your OS</h3>
       <p>In your OS, open Integrations, then V phone app, and screenshot the setup code (or copy its link) and paste it in Options. It stays in this browser only.</p>
@@ -183,7 +190,8 @@ dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
   <label>Voice</label>
   <p class="note" id="voicenote"></p>
   <p class="note" style="margin-top:16px">Speech recognition uses Chrome's built-in service, which sends your audio to Google. A local Whisper option will come later.</p>
-  <div class="row"><button class="btn sec press" id="forget">Forget key</button><button class="btn pri press" id="save">Done</button></div>
+  <p class="note" id="clearnote"></p>
+  <div class="row"><button class="btn sec press" id="clear" style="margin-right:auto">Clear conversation</button><button class="btn sec press" id="forget">Forget key</button><button class="btn pri press" id="save">Done</button></div>
 </dialog>
 
 <script type="module">
@@ -362,7 +370,7 @@ function stopSpeaking(){
 
 /* ---------- the server ---------- */
 async function call(method, path, body, accept){
-  const h = { Authorization: 'Bearer ' + store.key };
+  const h = { Authorization: 'Bearer ' + store.key, 'X-V-Device': 'mac' }; // a label for the shared conversation
   if (body) h['Content-Type'] = 'application/json';
   if (accept) h.Accept = accept;
   S.abort = new AbortController();
@@ -403,8 +411,39 @@ async function* sse(r){
   }
 }
 
+/* ---------- the conversation all your devices share: shown, never spoken ---------- */
+const ON = { iphone: 'On your iPhone' };
+let turns = [], liveTurn = '', catchUpN = 0; // liveTurn is still on screen as #q + #a, so it isn't listed twice
+function drawHistory(){
+  const c = $('#convo'), atEnd = c.scrollHeight - c.scrollTop - c.clientHeight < 40;
+  $('#hist').replaceChildren(...turns.filter(t => !liveTurn || t.turnId !== liveTurn).map(t => {
+    const el = document.createElement('div');
+    const add = (cls, text) => { const d = document.createElement('div'); d.className = cls; d.textContent = text; el.append(d); };
+    if (ON[t.device]) add('on', ON[t.device]);
+    add('hq', '\u201c' + t.question + '\u201d'); add('ha', t.answer);
+    return el;
+  }));
+  if (atEnd) c.scrollTop = 1e9;
+}
+// Replaces the list with what the server has now, so a clear or an erase elsewhere shows here too.
+// Its own fetch, not call(): it must not take over a running answer's abort or change the screen.
+async function catchUp(){
+  const n = ++catchUpN;
+  if (!store.key || !store.base){ turns = []; drawHistory(); return; }
+  try {
+    const r = await fetch(store.base + '/assistant/conversation', { headers: { Authorization: 'Bearer ' + store.key } });
+    if (!r.ok) return; // 404: a server without it yet
+    const j = await r.json();
+    if (n !== catchUpN || !Array.isArray(j.turns)) return;
+    turns = j.turns;
+    // idle, and another device has moved on: this turn joins the list, in order
+    if (liveTurn && S.orb === 'idle' && turns.slice(0, -1).some(t => t.turnId === liveTurn)){ $('#q').textContent = ''; clearAnswer(); }
+    else drawHistory();
+  } catch {} // unreachable: the next turn says so
+}
+
 /* ---------- a turn ---------- */
-function clearAnswer(){ $('#a').textContent = ''; $('#meta').textContent = ''; }
+function clearAnswer(){ liveTurn = ''; drawHistory(); $('#a').textContent = ''; $('#meta').textContent = ''; }
 function addSentence(text, cls){
   const s = document.createElement('span'); s.className = 'in' + (cls ? ' ' + cls : ''); s.textContent = text + ' ';
   $('#a').append(s); $('#convo').scrollTop = 1e9;
@@ -434,6 +473,7 @@ async function ask(text){
         } else if (ev === 'error' && d.text) addSentence(d.text, 'err');
         else if (ev === 'confirm' && d.id) confirmCard(d);
         else if (ev === 'did' && d.id) didToast(d);
+        else if (ev === 'done'){ liveTurn = d.turnId || ''; catchUp(); }
       }
     }
     $('#meta').textContent = n ? `First sentence ${(first/1000 || 0).toFixed(1)} s · whole answer ${((performance.now()-t0)/1000).toFixed(1)} s` : '';
@@ -581,6 +621,7 @@ addEventListener('keyup', e => { if (e.code === 'Space' && spaceHow){ e.preventD
 
 /* ---------- options ---------- */
 function openOpts(){
+  disarmClear();
   $('#setup').value = '';
   $('#keynote').textContent = store.key ? 'A key is saved in this browser. Paste a new one to replace it.' : 'No key yet.';
   $('#hf').checked = store.hf; voiceNote();
@@ -620,7 +661,7 @@ async function testConnection(){
   const note = $('#keynote');
   try {
     const r = await call('GET', '/assistant/tools');
-    if (r.ok){ note.textContent = 'Connected: your OS accepted the key.'; show('ready'); greet(); }
+    if (r.ok){ note.textContent = 'Connected: your OS accepted the key.'; show('ready'); greet(); catchUp(); }
     else { const j = await r.json().catch(() => ({})); note.textContent = `Saved, but the OS answered ${r.status}: ${j.error || 'no details'}`; }
   } catch (e) {
     note.textContent = e instanceof Halt ? ($('#p-off').hidden ? 'The key was refused. Make a new code in your OS.' : "Saved, but I can't reach your OS on this Mac.") : 'Test failed: ' + e.message;
@@ -639,7 +680,21 @@ for (const t of [document.body, $('#opts')]){
     if (f) setupFromImage(f);
   });
 }
-$('#forget').onclick = () => { localStorage.removeItem('v.key'); localStorage.removeItem('v.base'); $('#opts').close(); show('setup'); };
+$('#forget').onclick = () => { localStorage.removeItem('v.key'); localStorage.removeItem('v.base'); $('#opts').close(); show('setup'); catchUp(); };
+let clearArmed = false;
+$('#clear').onclick = async () => {
+  const note = $('#clearnote');
+  if (!store.key || !store.base){ note.textContent = 'Connect V first.'; return; }
+  if (!clearArmed){ clearArmed = true; $('#clear').textContent = 'Clear on all devices?'; note.textContent = "This can't be undone. Press again to clear."; return; }
+  disarmClear();
+  try {
+    const r = await call('DELETE', '/assistant/conversation');
+    if (!r.ok){ note.textContent = `Not cleared: the OS answered ${r.status}.`; return; }
+    if (S.orb === 'idle'){ $('#q').textContent = ''; clearAnswer(); }
+    note.textContent = 'Cleared on all your devices.'; catchUp();
+  } catch (e) { note.textContent = 'Not cleared.'; }
+};
+function disarmClear(){ clearArmed = false; $('#clear').textContent = 'Clear conversation'; $('#clearnote').textContent = ''; }
 $('#retry').onclick = async () => { try { await call('GET', '/assistant/open'); greetFrom(null); } catch {} };
 
 /* ---------- the waiting item, when V opens ---------- */
@@ -662,8 +717,10 @@ async function greetFrom(r){
 }
 $('#open-hear').onclick = () => { $('#p-open').hidden = true; audio(); clearAnswer(); $('#q').textContent = 'When you opened V'; addSentence(opened); speak(opened); Q.onEmpty = () => setOrb('idle'); };
 $('#open-not').onclick = () => { $('#p-open').hidden = true; };
+addEventListener('focus', catchUp);
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) catchUp();
   if (document.hidden) hiddenAt = Date.now();
   else if (hiddenAt && Date.now() - hiddenAt > 60_000 && S.orb === 'idle' && screen === 'ready') greet();
 });
@@ -671,7 +728,7 @@ document.addEventListener('visibilitychange', () => {
 show(store.key ? 'ready' : 'setup');
 voiceNote();
 warmVoice();
-if (store.key) greet();
+if (store.key){ greet(); catchUp(); }
 window.V = { ask, parseSetup, setupFromImage, state: () => ({ orb: S.orb, screen, voice: K.state }) }; // for checks from the console
 </script>
 </body>
