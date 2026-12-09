@@ -82,7 +82,8 @@ enum AssistantAPI {
     }
 
     private static func unreachable(_ r: URLRequest, _ error: Error) -> AssistantError {
-        AssistantError(message: "Can't reach the server at \(r.url?.host ?? "?"): \(error.localizedDescription)")
+        // Said plainly: away from home the Mac is only reachable once remote access (Tailscale) is set up.
+        AssistantError(message: "I can't reach your assistant at \(r.url?.host ?? "?"). Until Tailscale is set up I only work on the same Wi-Fi as the Mac.")
     }
 
     static func call(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
@@ -261,7 +262,7 @@ struct AssistantView: View {
             if !spike.ready { await spike.load() }
             ear.onEndOfTurn = { if talking && handsFree { Task { await finish() } } }
             ear.onIdle = { // 30 s of silence in hands-free: stop listening, back to tap to talk
-                guard talking else { return }
+                guard talking && handsFree else { return } // holding the button is never cut off
                 talking = false
                 Task { _ = await ear.stop() }
                 state = "Paused after 30 seconds of quiet. Tap to talk."
