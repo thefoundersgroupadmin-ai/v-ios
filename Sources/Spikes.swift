@@ -37,8 +37,10 @@ struct VShortcuts: AppShortcutsProvider {
 @MainActor
 final class EarsTest: ObservableObject {
     @Published var status = "Hold the button, say a sentence, let go."
-    @Published var sfText = "", saText = ""
-    @Published var sfMs: Int?, saMs: Int?
+    @Published var sfText = ""
+    @Published var saText = ""
+    @Published var sfMs: Int?
+    @Published var saMs: Int?
     @Published var log: [String] = []
 
     private let engine = AVAudioEngine()
