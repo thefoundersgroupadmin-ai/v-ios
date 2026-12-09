@@ -1,0 +1,70 @@
+# V, one app with a mode per device: ASSISTANT (V's voice) or DASHBOARD
+# (PhoneBox panels, a phone on the desk). Built unsigned on GitHub Actions (no local Xcode needed);
+# AltStore signs it with your free Apple ID. PhoneBox (MIT) is fetched by CI at a pinned commit
+# into vendor/phonebox: see THIRD_PARTY.md.
+name: V
+options:
+  deploymentTarget:
+    iOS: "18.0"
+packages:
+  FluidAudio:
+    url: https://github.com/FluidInference/FluidAudio.git
+    from: "0.17.7"
+  PhoneBoxKit:
+    path: vendor/phonebox/ios/PhoneBox/PhoneBoxKit
+targets:
+  V:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: vendor/phonebox/ios/PhoneBox/PhoneBox
+        excludes: ["PhoneBoxApp.swift", "Resources/PanelShim.js", "Assets.xcassets"]
+      - path: vendor/phonebox/ios/PhoneBox/PhoneBox/Resources/PanelShim.js
+        buildPhase: resources
+    dependencies:
+      - package: FluidAudio
+      - package: PhoneBoxKit
+        product: PhoneBoxKit
+    info:
+      path: Support/Info.plist
+      properties:
+        CFBundleDisplayName: V
+        CFBundleShortVersionString: "0.2.0"
+        CFBundleVersion: "2"
+        CFBundleURLTypes:
+          - CFBundleURLName: app.vassistant.v
+            CFBundleTypeRole: Editor
+            CFBundleURLSchemes: [phonebox, vapp]
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: V scans the pairing QR code your Mac's PhoneBox agent shows.
+        NSLocalNetworkUsageDescription: V's dashboard connects to your paired Mac on the local network or Tailscale.
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.vassistant.v
+        PRODUCT_NAME: V
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "2"
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    postBuildScripts:
+      - name: Copy the PhoneBox web panel and its licence
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          src="${SRCROOT}/vendor/phonebox"
+          dst="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
+          test -f "${src}/android/app/src/main/assets/www/index.html"
+          mkdir -p "${dst}/www"
+          /usr/bin/rsync -a --delete --exclude '.DS_Store' "${src}/android/app/src/main/assets/www/" "${dst}/www/"
+          cp "${src}/LICENSE" "${dst}/PhoneBox-LICENSE.txt"

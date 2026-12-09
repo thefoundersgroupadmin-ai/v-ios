@@ -1,0 +1,6 @@
+build/
+V.xcodeproj/
+Payload/
+*.ipa
+vendor/
+Support/

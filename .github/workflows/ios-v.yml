@@ -1,0 +1,38 @@
+# builds V's unsigned .ipa (no local Xcode needed). AltStore signs it on install.
+name: ios-v
+on:
+  push:
+  workflow_dispatch:
+concurrency:
+  group: ios-v-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch PhoneBox (MIT) at a pinned commit
+        env:
+          PHONEBOX_SHA: 2c9ce5a58237c8d8a8a9525d1ba45ff3b679e043
+        run: |
+          git init -q vendor/phonebox && cd vendor/phonebox
+          git remote add origin https://github.com/ersinkoc/phonebox.git
+          git sparse-checkout set ios/PhoneBox android/app/src/main/assets/www
+          git fetch -q --depth 1 origin "$PHONEBOX_SHA" && git checkout -q FETCH_HEAD
+          test -f LICENSE && test -f android/app/src/main/assets/www/index.html
+      - run: python3 scripts/patch-phonebox.py vendor/phonebox
+      - run: brew install xcodegen && xcodegen generate
+      - run: |
+          xcodebuild -project V.xcodeproj -scheme V -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 60
+          test "${PIPESTATUS[0]}" = 0
+      - run: |
+          mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/V.app Payload/
+          zip -qry V.ipa Payload && ls -la V.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: V-ipa
+          path: V.ipa
+          retention-days: 14
