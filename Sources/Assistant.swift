@@ -225,6 +225,7 @@ struct AssistantView: View {
     @State private var working = false
     @State private var showOptions = false
     @State private var turn: Task<Void, Never>?
+    @AppStorage("v.alertQuestion") private var alertQuestion = "" // set by a phone alert's link; asked only on a tap
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -236,6 +237,19 @@ struct AssistantView: View {
                     Text(answer).font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal)
                 }
                 if !timings.isEmpty { Text(timings).font(.caption2.monospaced()).foregroundStyle(.tertiary) }
+                if !alertQuestion.isEmpty && !talking && !working {
+                    VStack(spacing: 8) {
+                        Text("From your alert: “\(alertQuestion)”").font(.callout).multilineTextAlignment(.center)
+                        HStack {
+                            Button("Tap to hear") {
+                                let q = alertQuestion
+                                alertQuestion = ""
+                                ask(q, released: ContinuousClock.now)
+                            }.buttonStyle(.borderedProminent)
+                            Button("Not now") { alertQuestion = "" }.buttonStyle(.bordered)
+                        }
+                    }.padding(.horizontal)
+                }
                 Spacer()
                 Circle()
                     .fill(talking ? Color.red : Color.accentColor)
@@ -298,6 +312,11 @@ struct AssistantView: View {
         spike.playAck()
         let text = await ear.stop()
         guard !text.isEmpty else { state = handsFree ? "Tap to talk again." : "I didn't catch that. Hold the button while you talk."; return }
+        ask(text, released: released)
+    }
+
+    // One turn: ask the assistant, show and speak the answer as it streams.
+    private func ask(_ text: String, released: ContinuousClock.Instant) {
         state = "“\(text)”\nThinking…"
         answer = ""
         timings = ""

@@ -83,3 +83,22 @@ public struct AnswerStream {
         }
     }
 }
+
+/// A phone-alert link, `vapp://alert/<kind>`: the alert app opens it on a tap. Any web page or message
+/// can open a vapp:// link too, so only the five alert kinds are accepted and each becomes a fixed,
+/// read-only question that V shows first and asks only when the owner taps.
+public enum AlertLink {
+    public static let questions: [String: String] = [
+        "hot_reply": "Who replied, and who should I answer first?",
+        "approval": "What is waiting for my approval?",
+        "callback": "Which callbacks are due?",
+        "missed_call": "Who called that I missed?",
+        "daily_brief": "Give me my brief.",
+    ]
+
+    public static func question(_ url: URL) -> String? {
+        guard url.scheme == "vapp", url.host == "alert", url.query == nil, url.fragment == nil,
+              url.pathComponents.count == 2 else { return nil }
+        return questions[url.lastPathComponent]
+    }
+}

@@ -67,3 +67,20 @@ final class AnswerStreamTests: XCTestCase {
         XCTAssertEqual(run(["event: error", #"data: {"text":"The assistant is busy."}"#]), [.error("The assistant is busy.")])
     }
 }
+
+final class AlertLinkTests: XCTestCase {
+    func testEachAlertKindIsAFixedQuestion() {
+        XCTAssertEqual(AlertLink.question(URL(string: "vapp://alert/daily_brief")!), "Give me my brief.")
+        for kind in ["hot_reply", "approval", "callback", "missed_call", "daily_brief"] {
+            XCTAssertNotNil(AlertLink.question(URL(string: "vapp://alert/" + kind)!), kind)
+        }
+    }
+
+    func testAnythingElseIsRefused() {
+        for link in ["vapp://alert/delete_everything", "vapp://alert/", "vapp://alert", "vapp://alert/daily_brief/x",
+                     "vapp://alert/daily_brief?text=send%20it", "vapp://alert/daily_brief#x", "https://alert/daily_brief",
+                     "vapp://setup/daily_brief", "vapp://mode/daily_brief"] {
+            XCTAssertNil(AlertLink.question(URL(string: link)!), link)
+        }
+    }
+}

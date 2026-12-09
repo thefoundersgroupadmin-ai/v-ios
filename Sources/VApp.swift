@@ -1,6 +1,7 @@
 import AVFoundation
 import FluidAudio
 import SwiftUI
+import VCore
 
 // speed spike: how long from "speak" to V's first word, with Kokoro af_heart on the phone.
 // shortcut: a measuring screen only; the real V (speech in, Claude, sentence-by-sentence speech) comes after these numbers.
@@ -10,6 +11,7 @@ import SwiftUI
 @main
 struct VApp: App {
     @AppStorage("v.mode") private var mode = ""
+    @AppStorage("v.alertQuestion") private var alertQuestion = ""
     @StateObject private var pairing = PairingStore()
     @StateObject private var spike = Spike()
     @State private var showVersion = true
@@ -66,6 +68,13 @@ struct VApp: App {
                     // is saved; replacing an existing server always asks first, showing the new host.
                     // A link from outside V (Camera app, web page, message) always asks first, naming the host.
                     if let s = SetupCode.parse(url) { pendingSetup = s }
+                } else if url.scheme == "vapp", url.host == "alert" {
+                    // A phone alert's link: only the five alert kinds, each a fixed read-only question that
+                    // V shows and asks only on a tap (a web page could open this link too).
+                    if let q = AlertLink.question(url) {
+                        alertQuestion = q
+                        mode = "assistant"
+                    }
                 } else if url.scheme == "vapp", url.host == "mode" {
                     let m = url.lastPathComponent
                     mode = m == "choose" ? "" : m
