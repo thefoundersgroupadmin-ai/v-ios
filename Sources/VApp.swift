@@ -11,6 +11,7 @@ import SwiftUI
 struct VApp: App {
     @AppStorage("v.mode") private var mode = ""
     @StateObject private var pairing = PairingStore()
+    @StateObject private var spike = Spike()
     @State private var showVersion = true
     static let version = "V \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))"
 
@@ -19,7 +20,7 @@ struct VApp: App {
             Group {
                 switch mode {
                 case "assistant":
-                    SpikeView()
+                    AssistantView(spike: spike)
                 case "dashboard":
                     // PhoneBox (MIT, see PhoneBox-LICENSE.txt): QR pairing, pinned TLS, panels in a WKWebView.
                     // A true full-screen desk panel: no bars, no home indicator, black to the edges.
@@ -78,6 +79,7 @@ final class Spike: ObservableObject {
     @Published var lines: [String] = []
     @Published var busy = false
     private var tts: KokoroAneManager?
+    var ready: Bool { tts != nil }
     private var player: AVAudioPlayer?
 
     private func log(_ s: String) { lines.append(s) }
@@ -162,12 +164,12 @@ final class Spike: ObservableObject {
 }
 
 struct SpikeView: View {
-    @StateObject private var spike = Spike()
+    @ObservedObject var spike: Spike
     private let short = "Hi, I'm V."
     private let long = "Good morning. You have three replies waiting, one call back at ten, and the pipeline is up four percent this week."
 
     var body: some View {
-        NavigationStack {
+        VStack {
             List {
                 Section {
                     Button("1. Load Kokoro (Heart)") { Task { await spike.load() } }

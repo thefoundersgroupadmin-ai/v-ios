@@ -1,4 +1,4 @@
-# V, one app with a mode per device: ASSISTANT (V's voice) or DASHBOARD
+# V, one app with a mode per device: ASSISTANT (talk to your assistant server, spoken answers) or DASHBOARD
 # (PhoneBox panels, a phone on the desk). Built unsigned on GitHub Actions (no local Xcode needed);
 # AltStore signs it with your free Apple ID. PhoneBox (MIT) is fetched by CI at a pinned commit
 # into vendor/phonebox: see THIRD_PARTY.md.
@@ -30,8 +30,8 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: V
-        CFBundleShortVersionString: "0.4.0"
-        CFBundleVersion: "4"
+        CFBundleShortVersionString: "0.5.0"
+        CFBundleVersion: "5"
         CFBundleURLTypes:
           - CFBundleURLName: app.vassistant.v
             CFBundleTypeRole: Editor
@@ -45,14 +45,18 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: V scans the pairing QR code your Mac's PhoneBox agent shows.
+        NSMicrophoneUsageDescription: V listens while you hold the talk button.
+        NSSpeechRecognitionUsageDescription: V turns what you say into text on the phone before asking your assistant.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: V's dashboard connects to your paired Mac on the local network or Tailscale.
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.vassistant.v
         PRODUCT_NAME: V
-        MARKETING_VERSION: "0.4.0"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "0.5.0"
+        CURRENT_PROJECT_VERSION: "5"
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
