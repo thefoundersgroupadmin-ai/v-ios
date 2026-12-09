@@ -26,6 +26,8 @@ public struct AnswerStream {
         case error(String)
         case done(String)
         case confirm(ConfirmCard)
+        /// V did something internal (a note, a fact, a tag); its echo also comes as a sentence.
+        case did(id: String, until: Date)
     }
 
     // Limits, so a broken or hostile server can't fill the phone's memory or talk forever.
@@ -81,6 +83,11 @@ public struct AnswerStream {
             return .done(json["turnId"] as? String ?? "")
         case "confirm":
             return ConfirmCard(json).map { .confirm($0) }
+        case "did":
+            guard let id = json["id"] as? String, !id.isEmpty, id.count <= 64,
+                  id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }),
+                  let u = json["undoUntil"] as? String, let until = ISO8601DateFormatter().date(from: u) else { return nil }
+            return .did(id: id, until: until)
         default:
             return nil
         }

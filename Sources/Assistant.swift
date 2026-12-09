@@ -109,7 +109,8 @@ enum AssistantAPI {
     // Asks and hands each sentence to onSentence as it arrives. Cancelling the task closes the
     // connection, which cancels the answer on the server (barge-in).
     static func stream(_ text: String, onSentence: @escaping @MainActor (String) -> Void,
-                       onCard: @escaping @MainActor (ConfirmCard) -> Void = { _ in }) async throws {
+                       onCard: @escaping @MainActor (ConfirmCard) -> Void = { _ in },
+                       onDid: @escaping @MainActor (String, Date) -> Void = { _, _ in }) async throws {
         var r = try request("POST", "/assistant/ask", body: ["text": text])
         r.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let bytes: URLSession.AsyncBytes, resp: URLResponse
@@ -134,6 +135,7 @@ enum AssistantAPI {
             case .sentence(let t): await onSentence(t)
             case .error(let t): throw AssistantError(message: t)
             case .confirm(let c): await onCard(c) // shown only; it runs on a tap, never from the stream
+            case .did(let id, let until): await onDid(id, until) // already said as a sentence: just offer Undo
             case .done: return
             case nil: continue // comments, tool and future events: not used by this build
             }
@@ -400,6 +402,8 @@ struct AssistantView: View {
                     cards.removeAll { $0.expired() }
                     cards.append(card)
                     spike.enqueue(card.spoken)
+                } onDid: { id, until in
+                    undo = (id, until)
                 }
                 state = "“\(text)”"
                 answered = true

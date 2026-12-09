@@ -121,3 +121,19 @@ final class ConfirmCardTests: XCTestCase {
     }
 }
 
+final class DidTests: XCTestCase {
+    func testADidOffersUndoUntilItsTime() {
+        var p = AnswerStream()
+        _ = p.feed("event: did")
+        let e = p.feed(#"data: {"id":"7c1e-2","text":"Noted.","undoUntil":"2026-12-09T10:01:00Z"}"#)
+        XCTAssertEqual(e, .did(id: "7c1e-2", until: ISO8601DateFormatter().date(from: "2026-12-09T10:01:00Z")!))
+    }
+
+    func testABadDidIsDropped() {
+        for data in [#"{"id":"../x","undoUntil":"2026-12-09T10:01:00Z"}"#, #"{"id":"a"}"#, #"{"id":"","undoUntil":"2026-12-09T10:01:00Z"}"#] {
+            var p = AnswerStream()
+            _ = p.feed("event: did")
+            XCTAssertNil(p.feed("data: " + data), data)
+        }
+    }
+}
