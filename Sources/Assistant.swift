@@ -101,9 +101,16 @@ enum AssistantAPI {
     // Each item is handed out once, so this is never retried after a 200.
     static func openText() async -> String? {
         guard let r = try? request("GET", "/assistant/open"),
-              let (data, resp) = try? await URLSession.shared.data(for: r),
-              (resp as? HTTPURLResponse)?.statusCode == 200, data.count <= 4096,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let (bytes, resp) = try? await URLSession.shared.bytes(for: r),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        var data = Data()
+        do {
+            for try await b in bytes { // stops at 4 KB without reading the rest
+                data.append(b)
+                if data.count > 4096 { return nil }
+            }
+        } catch { return nil }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let text = (json["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
         return text
     }
@@ -246,6 +253,7 @@ struct AssistantView: View {
     @AppStorage("v.handsfree") private var handsFree = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var openNote = "" // what /assistant/open gave, waiting for a tap
+    @State private var wasInBackground = true // the first launch counts as an open
     @State private var state = "Hold the button and talk."
     @State private var answer = ""
     @State private var timings = ""
@@ -320,10 +328,15 @@ struct AssistantView: View {
                 .accessibilityLabel("Options").accessibilityAddTraits(.isButton)
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
-            // On open, V says the held top item first (item 191), unless a turn is already going.
-            guard phase == .active, KeyStore.get() != nil, !AssistantAPI.base.isEmpty else { return }
+            // On open (from the background, not a pulled-down notification centre), V offers the held
+            // top item (item 191). The server hands it out once, so nothing is fetched mid-turn.
+            if phase == .background { wasInBackground = true }
+            guard phase == .active, wasInBackground else { return }
+            wasInBackground = false
+            guard KeyStore.get() != nil, !AssistantAPI.base.isEmpty, !talking, !working, !spike.speaking else { return }
             Task {
-                guard let said = await AssistantAPI.openText(), !talking, !working, !spike.speaking else { return }
+                guard let said = await AssistantAPI.openText() else { return }
+                if talking || working { openNote = said; return } // a turn started meanwhile: keep it for a tap
                 guard handsFree else { openNote = said; return } // never talks out loud uninvited
                 if !spike.ready { await spike.load() }
                 answer = said
