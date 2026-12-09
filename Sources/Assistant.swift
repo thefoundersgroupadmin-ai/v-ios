@@ -60,6 +60,16 @@ struct AssistantError: LocalizedError {
 enum AssistantAPI {
     static var base: String { UserDefaults.standard.string(forKey: "v.base") ?? "" }
 
+    // How long a turn took, for the server's answer-time panel: numbers only, never text or audio.
+    // Fire-and-forget off the speech path; a failure is ignored. The server's path isn't known here, so it's left empty.
+    static func reportTiming(first: Duration, total: Duration) {
+        let ms = { (d: Duration) in Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000) }
+        guard var r = try? request("POST", "/assistant/timings",
+                                   body: ["first_sentence_ms": ms(first), "server_first_token_ms": 0, "total_ms": ms(total), "path": ""]) else { return }
+        r.timeoutInterval = 10
+        Task.detached { _ = try? await URLSession.shared.data(for: r) }
+    }
+
     static func request(_ method: String, _ path: String, body: [String: Any]? = nil) throws -> URLRequest {
         guard let key = KeyStore.get(), !key.isEmpty, let url = URL(string: base.trimmingCharacters(in: .whitespaces) + path),
               url.scheme == "https" || url.scheme == "http" else {
@@ -323,6 +333,7 @@ struct AssistantView: View {
         working = true
         turn = Task {
             var first: Duration?
+            var answered = false
             do {
                 try await AssistantAPI.stream(text) { sentence in
                     if first == nil { first = ContinuousClock.now - released }
@@ -330,6 +341,7 @@ struct AssistantView: View {
                     spike.enqueue(sentence)
                 }
                 state = "“\(text)”"
+                answered = true
             } catch is CancellationError {
                 return
             } catch {
@@ -340,6 +352,7 @@ struct AssistantView: View {
             working = false
             if let first { timings = "release → first sentence \(first.components.seconds * 1000 + first.components.attoseconds / 1_000_000_000_000_000) ms" }
             await spike.finished()
+            if answered, let first { AssistantAPI.reportTiming(first: first, total: ContinuousClock.now - released) }
             if handsFree && !Task.isCancelled { await begin() } // hands-free follow-up turn
         }
     }
