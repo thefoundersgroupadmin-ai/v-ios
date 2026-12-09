@@ -105,7 +105,10 @@ enum AssistantAPI {
         let status = http?.statusCode ?? 0
         if !(200..<300).contains(status) || !(http?.value(forHTTPHeaderField: "Content-Type") ?? "").contains("text/event-stream") {
             var data = Data()
-            for try await b in bytes { data.append(b) }
+            for try await b in bytes {
+                data.append(b)
+                if data.count > AnswerStream.maxTotal { throw AssistantError(message: AnswerStream.tooLong) }
+            }
             guard (200..<300).contains(status) else { throw failure(status, data) }
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             guard let said = json["text"] as? String, !said.isEmpty else { throw AssistantError(message: "The server answered with nothing.") }
@@ -113,8 +116,8 @@ enum AssistantAPI {
             return
         }
         var parser = AnswerStream()
-        for try await line in bytes.lines { // blank separators are skipped by .lines; data lines carry one-line JSON
-            switch parser.feed(line) {
+        for try await byte in bytes { // byte by byte, so the limits hold before anything is buffered
+            switch parser.push(byte) {
             case .sentence(let t): await onSentence(t)
             case .error(let t): throw AssistantError(message: t)
             case .done: return
@@ -130,6 +133,9 @@ enum AssistantAPI {
 final class Listener: ObservableObject {
     @Published var heard = ""
     var onEndOfTurn: (() -> Void)?
+    var onIdle: (() -> Void)?
+    private var startedAt = ContinuousClock.now
+    static let idleLimit: Duration = .seconds(30)
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -153,6 +159,7 @@ final class Listener: ObservableObject {
         heard = ""
         spoke = false
         quietSince = nil
+        startedAt = .now
         let s = AVAudioSession.sharedInstance()
         try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
         try s.setActive(true)
@@ -179,6 +186,7 @@ final class Listener: ObservableObject {
 
     private func level(_ rms: Float) {
         guard engine.isRunning else { return }
+        if !spoke && heard.isEmpty && ContinuousClock.now - startedAt >= Self.idleLimit { onIdle?(); return }
         if rms > Self.threshold {
             spoke = true
             quietSince = nil
@@ -252,6 +260,12 @@ struct AssistantView: View {
             }
             if !spike.ready { await spike.load() }
             ear.onEndOfTurn = { if talking && handsFree { Task { await finish() } } }
+            ear.onIdle = { // 30 s of silence in hands-free: stop listening, back to tap to talk
+                guard talking else { return }
+                talking = false
+                Task { _ = await ear.stop() }
+                state = "Paused after 30 seconds of quiet. Tap to talk."
+            }
         }
         .sheet(isPresented: $showOptions) { OptionsView(spike: spike) }
     }
@@ -312,6 +326,7 @@ struct AssistantView: View {
 }
 
 struct OptionsView: View {
+    @AppStorage("v.handsfree") private var handsFree = false
     @ObservedObject var spike: Spike
     @Environment(\.dismiss) private var dismiss
     @AppStorage("v.base") private var base = ""
@@ -342,7 +357,10 @@ struct OptionsView: View {
                     Button("Test connection") { Task { await test() } }
                     if !check.isEmpty { Text(check).font(.footnote) }
                 }
-                Section("Voice") { NavigationLink("Speed test") { SpikeView(spike: spike) } }
+                Section("Voice") {
+                    Toggle("Hands-free: tap once, a short pause ends your turn", isOn: $handsFree)
+                    NavigationLink("Speed test") { SpikeView(spike: spike) }
+                }
                 Section { Button("Change this phone's mode") { mode = ""; dismiss() } }
                 Section { Text(VApp.version).font(.caption.monospaced()).foregroundStyle(.secondary) }
             }

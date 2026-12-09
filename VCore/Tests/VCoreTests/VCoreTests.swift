@@ -35,6 +35,34 @@ final class AnswerStreamTests: XCTestCase {
                        [.sentence("Ok.")])
     }
 
+    func pushAll(_ s: String) -> [AnswerStream.Event] {
+        var p = AnswerStream()
+        var out: [AnswerStream.Event] = []
+        for b in s.utf8 { if let e = p.push(b) { out.append(e); if case .error = e { break } } }
+        return out
+    }
+
+    func testBytesMakeTheSameEvents() {
+        XCTAssertEqual(pushAll("event: sentence\r\ndata: {\"text\":\"Hi.\"}\r\n\r\nevent: done\ndata: {\"turnId\":\"t\"}\n"),
+                       [.sentence("Hi."), .done("t")])
+    }
+
+    func testAnOverlongLineStops() {
+        XCTAssertEqual(pushAll("data: " + String(repeating: "x", count: AnswerStream.maxLine + 10) + "\n"), [.error(AnswerStream.tooLong)])
+    }
+
+    func testTooManySentencesStop() {
+        let one = "event: sentence\ndata: {\"text\":\"Yes.\"}\n\n"
+        let out = pushAll(String(repeating: one, count: AnswerStream.maxSentences + 5))
+        XCTAssertEqual(out.count, AnswerStream.maxSentences + 1)
+        XCTAssertEqual(out.last, .error(AnswerStream.tooLong))
+    }
+
+    func testTooManyBytesStop() {
+        let ping = ": " + String(repeating: "p", count: 1000) + "\n"
+        XCTAssertEqual(pushAll(String(repeating: ping, count: AnswerStream.maxTotal / 1000 + 2)), [.error(AnswerStream.tooLong)])
+    }
+
     func testAnErrorEndsTheStream() {
         XCTAssertEqual(run(["event: error", #"data: {"text":"The assistant is busy."}"#]), [.error("The assistant is busy.")])
     }

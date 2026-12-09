@@ -27,8 +27,38 @@ public struct AnswerStream {
         case done(String)
     }
 
+    // Limits, so a broken or hostile server can't fill the phone's memory or talk forever.
+    public static let maxLine = 16_384      // bytes in one line (one event's data)
+    public static let maxTotal = 262_144    // bytes in one answer
+    public static let maxSentences = 120
+    public static let tooLong = "The answer was too long, so V stopped it."
+
     private var event = "message"
+    private var line: [UInt8] = []
+    private var total = 0
+    private var sentences = 0
     public init() {}
+
+    /// Feed the stream byte by byte; lines end at \n (a trailing \r is dropped). Past a limit the
+    /// answer ends with an error event.
+    public mutating func push(_ byte: UInt8) -> Event? {
+        total += 1
+        if total > Self.maxTotal { return .error(Self.tooLong) }
+        guard byte == 10 else {
+            if line.count >= Self.maxLine { return .error(Self.tooLong) }
+            line.append(byte)
+            return nil
+        }
+        if line.last == 13 { line.removeLast() }
+        let text = String(decoding: line, as: UTF8.self)
+        line.removeAll(keepingCapacity: true)
+        let e = feed(text)
+        if case .sentence = e {
+            sentences += 1
+            if sentences > Self.maxSentences { return .error(Self.tooLong) }
+        }
+        return e
+    }
 
     /// Feed one line; returns an event when a data line completes one.
     public mutating func feed(_ line: String) -> Event? {

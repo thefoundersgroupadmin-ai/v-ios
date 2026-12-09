@@ -152,6 +152,7 @@ final class Spike: ObservableObject {
         epoch += 1
         queue.removeAll()
         player?.stop()
+        ackPlayer?.stop()
     }
 
     // Waits until everything queued has been spoken (or stopped).
