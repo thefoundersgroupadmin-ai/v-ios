@@ -5,3 +5,4 @@ Payload/
 vendor/
 Support/
 .build/
+__pycache__/
