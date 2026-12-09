@@ -137,3 +137,19 @@ final class DidTests: XCTestCase {
         }
     }
 }
+
+final class InstantTests: XCTestCase {
+    func testBothServerTimeFormats() {
+        XCTAssertEqual(parseInstant("2026-12-09T10:00:00Z")?.timeIntervalSince1970, 1796810400)
+        XCTAssertEqual(parseInstant("2026-12-09T10:00:00.123456789Z")!.timeIntervalSince1970, 1796810400.123, accuracy: 0.001)
+        XCTAssertNil(parseInstant("tomorrow"))
+    }
+
+    func testADidWithFractionalSecondsIsKept() {
+        var p = AnswerStream()
+        _ = p.feed("event: did")
+        let e = p.feed(#"data: {"id":"0b6c1f6e-1111-4c2a-9d6e-2f1a3b4c5d6e","text":"Saved.","undoUntil":"2026-12-09T10:00:30.5Z"}"#)
+        guard case .did(let id, _)? = e else { return XCTFail("dropped: \(String(describing: e))") }
+        XCTAssertEqual(id, "0b6c1f6e-1111-4c2a-9d6e-2f1a3b4c5d6e")
+    }
+}

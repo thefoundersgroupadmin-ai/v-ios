@@ -86,7 +86,7 @@ public struct AnswerStream {
         case "did":
             guard let id = json["id"] as? String, !id.isEmpty, id.count <= 64,
                   id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }),
-                  let u = json["undoUntil"] as? String, let until = ISO8601DateFormatter().date(from: u) else { return nil }
+                  let u = json["undoUntil"] as? String, let until = parseInstant(u) else { return nil }
             return .did(id: id, until: until)
         default:
             return nil
@@ -111,7 +111,7 @@ public struct ConfirmCard: Equatable, Identifiable {
         guard let id = json["id"] as? String, !id.isEmpty, id.count <= 64,
               id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }),
               let hash = json["hash"] as? String, hash.count == 64, hash.allSatisfy(\.isHexDigit),
-              let exp = json["expiresAt"] as? String, let at = ISO8601DateFormatter().date(from: exp),
+              let exp = json["expiresAt"] as? String, let at = parseInstant(exp),
               let card = json["card"] as? [String: Any],
               let title = card["title"] as? String, !title.isEmpty else { return nil }
         func text(_ k: String) -> String? { (card[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
@@ -149,4 +149,13 @@ public enum AlertLink {
               url.pathComponents.count == 2 else { return nil }
         return questions[url.lastPathComponent]
     }
+}
+
+/// An RFC 3339 time with or without fractional seconds (Go's RFC3339 and RFC3339Nano).
+public func parseInstant(_ s: String) -> Date? {
+    let plain = ISO8601DateFormatter()
+    if let d = plain.date(from: s) { return d }
+    let frac = ISO8601DateFormatter()
+    frac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return frac.date(from: s)
 }
