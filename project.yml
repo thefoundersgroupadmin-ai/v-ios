@@ -9,7 +9,7 @@ options:
 packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio.git
-    from: "0.17.7"
+    from: "0.18.6" # the first version checked to fetch voices other than Heart
   PhoneBoxKit:
     path: vendor/phonebox/ios/PhoneBox/PhoneBoxKit
   VCore:

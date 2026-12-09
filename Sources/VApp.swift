@@ -3,7 +3,7 @@ import FluidAudio
 import SwiftUI
 import VCore
 
-// speed spike: how long from "speak" to V's first word, with Kokoro af_heart on the phone.
+// speed spike: how long from "speak" to V's first word, with Kokoro af_bella on the phone.
 // shortcut: a measuring screen only; the real V (speech in, Claude, sentence-by-sentence speech) comes after these numbers.
 // One app, a mode per device, chosen once on first open. vapp://mode/assistant|dashboard|choose
 // (typed in Safari) changes it later; in the dashboard, a long press on the top-right corner opens
@@ -105,6 +105,9 @@ struct ModePicker: View {
 final class Spike: ObservableObject {
     @Published var lines: [String] = []
     @Published var busy = false
+    // Shown under V's answers when it can't speak: never silent without saying why, and never another voice.
+    @Published var voiceNote = ""
+    static let voice = "af_bella"
     private var tts: KokoroAneManager?
     var ready: Bool { tts != nil }
     private var player: AVAudioPlayer?
@@ -118,6 +121,7 @@ final class Spike: ObservableObject {
     // Loads (and on first run downloads and compiles) the models.
     func load() async {
         busy = true
+        voiceNote = "Getting V's voice ready. The first time, it downloads."
         defer { busy = false }
         let t = ContinuousClock.now
         do {
@@ -126,12 +130,14 @@ final class Spike: ObservableObject {
             }
             try AVAudioSession.sharedInstance().setActive(true)
             let m = KokoroAneManager(version: .v3)
-            try await m.initialize(preloadVoices: ["af_heart"])
+            try await m.initialize(preloadVoices: [Self.voice])
             tts = m
-            ackWav = try? await m.synthesize(text: "Mm-hm.", voice: "af_heart")
+            voiceNote = ""
+            ackWav = try? await m.synthesize(text: "Mm-hm.", voice: Self.voice)
             log("load: \(Self.ms(t)) ms (first run includes download + compile)")
         } catch {
             log("load failed: \(error)")
+            voiceNote = "V's voice (Bella) couldn't load, so answers are text only. V tries again with the next answer. \(error.localizedDescription)"
         }
     }
 
@@ -172,13 +178,24 @@ final class Spike: ObservableObject {
     }
 
     private func drain() async {
-        guard let tts else { return log("load first") }
+        guard !draining else { return }
         draining = true
-        defer { draining = false }
+        defer { // a new answer that came in while the last one was being stopped
+            draining = false
+            if !queue.isEmpty { Task { await drain() } }
+        }
         let mine = epoch
+        while tts == nil, busy { try? await Task.sleep(for: .milliseconds(200)) } // still loading
+        if tts == nil { await load() }
+        guard let tts else { return queue.removeAll() } // load() has said why
+        voiceNote = ""
         while !queue.isEmpty, epoch == mine {
             let part = queue.removeFirst()
-            guard let wav = try? await tts.synthesize(text: part, voice: "af_heart"), epoch == mine else { continue }
+            guard let wav = try? await tts.synthesize(text: part, voice: Self.voice) else {
+                voiceNote = "V couldn't say part of that answer."
+                continue
+            }
+            guard epoch == mine else { continue }
             while player?.isPlaying == true, epoch == mine { try? await Task.sleep(for: .milliseconds(10)) }
             guard epoch == mine, let p = try? AVAudioPlayer(data: wav) else { continue }
             p.play()
@@ -218,7 +235,7 @@ final class Spike: ObservableObject {
             let c = ContinuousClock.now
             let wav: Data
             do {
-                wav = try await tts.synthesize(text: part, voice: "af_heart")
+                wav = try await tts.synthesize(text: part, voice: Self.voice)
             } catch {
                 log("chunk \(n + 1) (\(part.count) chars) failed: \(error)")
                 continue
@@ -250,7 +267,7 @@ struct SpikeView: View {
         VStack {
             List {
                 Section {
-                    Button("1. Load Kokoro (Heart)") { Task { await spike.load() } }
+                    Button("1. Load Kokoro (Bella)") { Task { await spike.load() } }
                     Button("2. Speak a short sentence") { Task { await spike.speak(short) } }
                     Button("3. Speak a long sentence") { Task { await spike.speak(long) } }
                 }

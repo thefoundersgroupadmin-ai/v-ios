@@ -4,7 +4,7 @@
     v-mac            start the server if it isn't running, then open V in Chrome
     v-mac --serve    run the server in the foreground
 
-V speaks with Kokoro (voice af_heart, the phone's voice), run here by kokoro-onnx: POST /tts {"text"}
+V speaks with Kokoro (voice af_bella, the phone's voice), run here by kokoro-onnx: POST /tts {"text"}
 answers one sentence as audio/wav. The model and voices live in ~/.v-mac (install: see README);
 without them /tts answers 503 and the page says the voice is unavailable. It never swaps in another voice.
 
@@ -40,7 +40,7 @@ PASS_RESP = ("content-type", "cache-control", "retry-after")
 MAX_BODY = 1 << 20
 HOME = os.path.expanduser("~/.v-mac")
 VENV_PY = os.path.join(HOME, "venv", "bin", "python")
-VOICE = "af_heart"  # the phone's voice (Sources/VApp.swift), at its default speed
+VOICE = "af_bella"  # the phone's voice (Sources/VApp.swift), at its default speed
 
 WAKE_FILE = os.path.join(HOME, "wake.json")
 

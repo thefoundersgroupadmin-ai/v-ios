@@ -304,11 +304,11 @@ function audio(){
   return ctx;
 }
 
-// The voice is Kokoro's Heart (af_heart), the phone's voice, spoken by v-mac on this Mac: POST /tts gives
+// The voice is Kokoro's Bella (af_bella), the phone's voice, spoken by v-mac on this Mac: POST /tts gives
 // one sentence as WAV. Nothing else ever speaks: if /tts can't, the page says the voice is unavailable.
 const K = { state:'loading', note:'Loading the voice on this Mac.' };
 function voiceNote(){
-  $('#voicenote').textContent = K.state === 'ready' ? "Kokoro, Heart voice (the phone's), running on this Mac." : K.note;
+  $('#voicenote').textContent = K.state === 'ready' ? "Kokoro, Bella voice (the phone's), running on this Mac." : K.note;
   const chip = $('#voicechip');
   chip.hidden = K.state === 'ready';
   chip.className = 'chip ' + (K.state === 'failed' ? 'bad' : 'warn');

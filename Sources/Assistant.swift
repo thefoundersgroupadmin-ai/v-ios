@@ -498,6 +498,7 @@ struct AssistantView: View {
                     .accessibilityLabel(handsFree ? "Tap to talk" : "Hold to talk")
                 Text(ear.wakeOn ? "Say “Hey V”, or hold to talk. Tap anywhere to stop V." : handsFree ? "Tap and talk; a short pause ends your turn." : "Hold to talk. Tap anywhere to stop V.")
                     .font(.footnote).foregroundStyle(.secondary)
+                if !spike.voiceNote.isEmpty { Text(spike.voiceNote).font(.footnote).multilineTextAlignment(.center) }
                 Spacer().frame(height: 30)
             }
             .contentShape(Rectangle())

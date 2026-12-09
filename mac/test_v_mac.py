@@ -91,7 +91,7 @@ class TtsTest(unittest.TestCase):
         r = c.getresponse()
         self.assertEqual((r.status, r.getheader("Content-Type")), (200, "audio/wav"))
         self.assertEqual(r.read()[:4], b"RIFF")
-        self.assertEqual(seen["voice"], "af_heart")
+        self.assertEqual(seen["voice"], "af_bella")
 
     def test_no_model_is_an_honest_503_never_another_voice(self):
         vmac._tts, vmac._tts_err = None, "FileNotFoundError: no model"

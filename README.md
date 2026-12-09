@@ -7,7 +7,7 @@ Built unsigned by GitHub Actions; install the .ipa with AltStore or SideStore. T
 
 Try V on the Mac before the phone: `mac/v-mac.py` serves the page on 127.0.0.1:8790, passes the assistant
 API through to the server on this Mac (127.0.0.1:8801, or `V_MAC_UPSTREAM`), and speaks with the same
-Kokoro voice as the phone (af_heart) through kokoro-onnx. Setup, once:
+Kokoro voice as the phone (af_bella) through kokoro-onnx. Setup, once:
 
     uv venv -p 3.12 ~/.v-mac/venv && uv pip install -p ~/.v-mac/venv/bin/python kokoro-onnx==0.4.7
     # into ~/.v-mac: kokoro-v1.0.int8.onnx and voices-v1.0.bin from
