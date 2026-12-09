@@ -97,6 +97,17 @@ enum AssistantAPI {
         AssistantError(message: "I can't reach your assistant at \(r.url?.host ?? "?"). Until Tailscale is set up I only work on the same Wi-Fi as the Mac.")
     }
 
+    // What V should say first when it opens: GET /assistant/open answers 200 {"text"} or 204 (nothing).
+    // Each item is handed out once, so this is never retried after a 200.
+    static func openText() async -> String? {
+        guard let r = try? request("GET", "/assistant/open"),
+              let (data, resp) = try? await URLSession.shared.data(for: r),
+              (resp as? HTTPURLResponse)?.statusCode == 200, data.count <= 4096,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let text = (json["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+
     static func call(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
         let r = try request(method, path, body: body)
         let data: Data, resp: URLResponse
@@ -233,6 +244,7 @@ struct AssistantView: View {
     @ObservedObject var spike: Spike
     @StateObject private var ear = Listener()
     @AppStorage("v.handsfree") private var handsFree = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var state = "Hold the button and talk."
     @State private var answer = ""
     @State private var timings = ""
@@ -291,6 +303,18 @@ struct AssistantView: View {
             Color.clear.frame(width: 80, height: 80).contentShape(Rectangle())
                 .onLongPressGesture(minimumDuration: 0.8) { showOptions = true }
                 .accessibilityLabel("Options").accessibilityAddTraits(.isButton)
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            // On open, V says the held top item first (item 191), unless a turn is already going.
+            guard phase == .active, KeyStore.get() != nil, !AssistantAPI.base.isEmpty else { return }
+            Task {
+                guard let said = await AssistantAPI.openText(), !talking, !working, !spike.speaking else { return }
+                if !spike.ready { await spike.load() }
+                answer = said
+                spike.enqueue(said)
+                await spike.finished()
+                if handsFree && !talking { await begin() } // then listen
+            }
         }
         .task {
             if KeyStore.get() == nil || AssistantAPI.base.isEmpty {
