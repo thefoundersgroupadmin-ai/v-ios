@@ -30,8 +30,8 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: V
-        CFBundleShortVersionString: "0.6.0"
-        CFBundleVersion: "6"
+        CFBundleShortVersionString: "0.6.1"
+        CFBundleVersion: "7"
         CFBundleURLTypes:
           - CFBundleURLName: app.vassistant.v
             CFBundleTypeRole: Editor
@@ -55,8 +55,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.vassistant.v
         PRODUCT_NAME: V
-        MARKETING_VERSION: "0.6.0"
-        CURRENT_PROJECT_VERSION: "6"
+        MARKETING_VERSION: "0.6.1"
+        CURRENT_PROJECT_VERSION: "7"
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"

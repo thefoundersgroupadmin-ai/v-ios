@@ -13,6 +13,7 @@ struct VApp: App {
     @StateObject private var pairing = PairingStore()
     @StateObject private var spike = Spike()
     @State private var showVersion = true
+    @State private var pendingSetup: SetupCode.Setup?
     static let version = "V \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))"
 
     var body: some Scene {
@@ -45,11 +46,26 @@ struct VApp: App {
                     ModePicker(mode: $mode)
                 }
             }
+            .alert("Replace V's assistant server?", isPresented: Binding(get: { pendingSetup != nil }, set: { if !$0 { pendingSetup = nil } }),
+                   presenting: pendingSetup) { s in
+                Button("Replace", role: .destructive) { SetupCode.save(s); pendingSetup = nil }
+                Button("Cancel", role: .cancel) { pendingSetup = nil }
+            } message: { s in
+                Text("A setup link wants V to talk to \(s.host) instead of your current server. Only replace it if you just made this code in your own assistant.")
+            }
             .persistentSystemOverlays(mode == "dashboard" ? .hidden : .automatic)
             .statusBarHidden(mode == "dashboard")
             .onOpenURL { url in
                 if url.scheme == "vapp", url.host == "setup" {
-                    if SetupCode.apply(url), mode.isEmpty { mode = "assistant" } // scanned with the Camera app
+                    // A setup link opened from outside V (Camera app, a web page, a message): a first setup
+                    // is saved; replacing an existing server always asks first, showing the new host.
+                    guard let s = SetupCode.parse(url) else { return }
+                    if SetupCode.isSetUp {
+                        pendingSetup = s
+                    } else {
+                        SetupCode.save(s)
+                        if mode.isEmpty { mode = "assistant" }
+                    }
                 } else if url.scheme == "vapp", url.host == "mode" {
                     let m = url.lastPathComponent
                     mode = m == "choose" ? "" : m

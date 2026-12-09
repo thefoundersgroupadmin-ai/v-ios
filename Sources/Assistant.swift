@@ -29,14 +29,28 @@ enum KeyStore {
 // A setup code from your assistant server: vapp://setup?base=<url>&key=<key>. It fills the address
 // and the Keychain key; nothing else is accepted.
 enum SetupCode {
-    static func apply(_ url: URL) -> Bool {
+    struct Setup: Equatable { let base: String, key: String; var host: String { URL(string: base)?.host ?? base } }
+
+    static func parse(_ url: URL) -> Setup? {
         guard url.scheme == "vapp", url.host == "setup",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
               let base = items.first(where: { $0.name == "base" })?.value,
               let key = items.first(where: { $0.name == "key" })?.value, !key.isEmpty,
-              let b = URL(string: base), b.scheme == "https" || b.scheme == "http", b.host != nil else { return false }
-        UserDefaults.standard.set(base, forKey: "v.base")
-        KeyStore.set(key)
+              let b = URL(string: base), b.scheme == "https" || b.scheme == "http", b.host != nil else { return nil }
+        return Setup(base: base, key: key)
+    }
+
+    // Whether V already talks to a server: a link from elsewhere must not silently replace it.
+    static var isSetUp: Bool { KeyStore.get() != nil || !AssistantAPI.base.isEmpty }
+
+    static func save(_ s: Setup) {
+        UserDefaults.standard.set(s.base, forKey: "v.base")
+        KeyStore.set(s.key)
+    }
+
+    static func apply(_ url: URL) -> Bool {
+        guard let s = parse(url) else { return false }
+        save(s)
         return true
     }
 }
@@ -242,7 +256,7 @@ struct OptionsView: View {
                     guard let url = URL(string: text), SetupCode.apply(url) else { check = "That isn't a V setup code."; return }
                     base = UserDefaults.standard.string(forKey: "v.base") ?? ""
                     hasKey = true
-                    Task { await test() }
+                    Task { await test(); check = "\(URL(string: base)?.host ?? base): " + check }
                 }, onCancel: { scanning = false })
             }
             .navigationTitle("Options")
