@@ -134,6 +134,55 @@ public struct ConfirmCard: Equatable, Identifiable {
     public func expired(at now: Date = Date()) -> Bool { now >= expiresAt }
 }
 
+/// Which of the phone's own facts a question needs, from its words (the server never asks for them).
+public enum PhoneNeed: String, CaseIterable {
+    case calendar, reminders, contacts, location
+
+    private var words: [String] {
+        switch self {
+        case .calendar: ["calendar", "schedule", "diary", "appointment", "appointments", "meeting", "meetings", "free", "busy", "my day"]
+        case .reminders: ["remind", "reminder", "reminders", "to do", "shopping", "list"]
+        case .contacts: ["number", "phone", "email", "contact"]
+        case .location: ["near", "nearby", "where am i", "weather", "directions"]
+        }
+    }
+
+    private static func plain(_ text: String) -> [String] {
+        text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+
+    public static func needed(by question: String) -> [PhoneNeed] {
+        let said = " " + plain(question).joined(separator: " ") + " "
+        return allCases.filter { $0.words.contains { said.contains(" \($0) ") } }
+    }
+
+    /// Words that could be someone's name, to look up one by one.
+    public static func possibleNames(in question: String) -> [String] {
+        plain(question).filter { $0.count >= 3 && !["will", "may", "the", "what", "number", "phone", "email", "contact"].contains($0) }
+    }
+
+    /// At most 8 KB as JSON: the longest list loses its last item until it fits.
+    public static func trimmed(_ phone: [String: Any], limit: Int = 8192) -> [String: Any] {
+        var out = phone
+        while let d = try? JSONSerialization.data(withJSONObject: out), d.count > limit {
+            let lists = out.compactMapValues { $0 as? [Any] }.filter { !$0.value.isEmpty }
+            guard let longest = lists.max(by: { $0.value.count < $1.value.count }) else { break }
+            out[longest.key] = Array(longest.value.dropLast())
+        }
+        return out
+    }
+}
+
+/// "Hey V", found in what the phone's own speech recognition heard.
+public enum WakeWord {
+    /// What was said after the last "Hey V" ("" if nothing yet); nil when it wasn't said.
+    public static func after(_ text: String) -> String? {
+        guard let r = text.range(of: #"\b(?:hey|hay)[,.!]?\s*(?:v|vee|vi)\b(?!['’])[,.!?:]*\s*(?!.*\b(?:hey|hay)[,.!]?\s*(?:v|vee|vi)\b)"#,
+                                 options: [.regularExpression, .caseInsensitive]) else { return nil }
+        return String(text[r.upperBound...])
+    }
+}
+
 /// One finished question and answer of the conversation all of the owner's devices share
 /// (GET /assistant/conversation, oldest first). Shown only: never spoken, never acted on.
 public struct SharedTurn: Equatable, Identifiable {

@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import LocalAuthentication
 import Security
 import Speech
@@ -135,11 +136,13 @@ enum AssistantAPI {
 
     // Asks and hands each sentence to onSentence as it arrives. Cancelling the task closes the
     // connection, which cancels the answer on the server (barge-in).
-    static func stream(_ text: String, onSentence: @escaping @MainActor (_ text: String, _ say: String) -> Void,
+    static func stream(_ text: String, phone: [String: Any]? = nil, onSentence: @escaping @MainActor (_ text: String, _ say: String) -> Void,
                        onCard: @escaping @MainActor (ConfirmCard) -> Void = { _ in },
                        onDid: @escaping @MainActor (String, Date) -> Void = { _, _ in },
                        onDone: @escaping @MainActor (String) -> Void = { _ in }) async throws {
-        var r = try request("POST", "/assistant/ask", body: ["text": text])
+        var body: [String: Any] = ["text": text]
+        if let phone { body["phone"] = phone }
+        var r = try request("POST", "/assistant/ask", body: body)
         r.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let bytes: URLSession.AsyncBytes, resp: URLResponse
         do { (bytes, resp) = try await URLSession.shared.bytes(for: r) } catch { throw unreachable(r, error) }
@@ -229,6 +232,153 @@ final class Listener: ObservableObject {
         }
     }
 
+    // --- "Hey V", while V is on screen: the microphone stays open and the phone's own speech recognition
+    // looks for the word. On-device only, or not at all: what it overhears never leaves the phone, and is
+    // dropped unless the word is in it.
+    @Published private(set) var wakeOn = false
+    var onWake: (() -> Void)?
+    private final class Feed: @unchecked Sendable { // the audio thread feeds whichever request is current
+        private let lock = NSLock()
+        private var req: SFSpeechAudioBufferRecognitionRequest?
+        func set(_ r: SFSpeechAudioBufferRecognitionRequest?) { lock.withLock { req = r } }
+        func append(_ b: AVAudioPCMBuffer) { lock.withLock { req }?.append(b) }
+    }
+    private let feed = Feed()
+    private var generation = 0 // a replaced request's late results are ignored
+    private var awake = false  // the word was said (or a follow-up is open): this is the owner's turn
+    private var held = false   // ...and the button ends it, not a pause
+    private var ended = false
+    private var since = ContinuousClock.now, changed = ContinuousClock.now, loud = ContinuousClock.now
+    static let answerWindow: Duration = .seconds(6)
+
+    var stalled: Bool { wakeOn && !engine.isRunning } // iOS stopped the microphone
+
+    func startWake() throws {
+        guard !wakeOn, !engine.isRunning else { return }
+        guard recognizer?.supportsOnDeviceRecognition == true else {
+            throw AssistantError(message: "This phone can't recognise speech by itself, so \u{201C}Hey V\u{201D} stays off.")
+        }
+        let s = AVAudioSession.sharedInstance()
+        try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
+        try s.setActive(true)
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { [weak self, feed] buf, _ in
+            feed.append(buf)
+            guard let ch = buf.floatChannelData?[0], buf.frameLength > 0 else { return }
+            var sum: Float = 0
+            for i in 0..<Int(buf.frameLength) { sum += ch[i] * ch[i] }
+            let rms = (sum / Float(buf.frameLength)).squareRoot()
+            Task { @MainActor in self?.wakeLevel(rms) }
+        }
+        engine.prepare()
+        do { try engine.start() } catch {
+            input.removeTap(onBus: 0)
+            throw error
+        }
+        wakeOn = true
+        awake = false
+        heard = ""
+        newRequest()
+        UIApplication.shared.isIdleTimerDisabled = true // a locked phone can't hear "Hey V"
+    }
+
+    func stopWake() {
+        guard wakeOn else { return }
+        wakeOn = false
+        awake = false
+        generation += 1
+        task?.cancel()
+        feed.set(nil)
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        UIApplication.shared.isIdleTimerDisabled = false
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+    }
+
+    // The owner's turn without the word: a follow-up, or the button held.
+    func open(held: Bool) {
+        heard = ""
+        self.held = held
+        wakeUp()
+        newRequest()
+    }
+
+    // Ends the turn and goes back to waiting for the word.
+    func take() async -> String {
+        if held { try? await Task.sleep(for: .milliseconds(300)) } // the last word is still being recognised
+        let text = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+        awake = false
+        held = false
+        heard = ""
+        if wakeOn { newRequest() }
+        return text
+    }
+
+    private func wakeUp() {
+        awake = true
+        ended = false
+        let now = ContinuousClock.now
+        (since, changed, loud) = (now, now, now)
+    }
+
+    private func newRequest() {
+        generation += 1
+        let mine = generation
+        task?.cancel()
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = true
+        req.requiresOnDeviceRecognition = true
+        req.contextualStrings = ["Hey V"]
+        feed.set(req)
+        if !awake { since = .now }
+        task = recognizer?.recognitionTask(with: req) { [weak self] result, error in
+            let text = result?.bestTranscription.formattedString
+            let over = error != nil || result?.isFinal == true
+            Task { @MainActor in
+                guard let self, self.wakeOn, mine == self.generation else { return }
+                if let text { self.recognised(text) }
+                guard over, mine == self.generation else { return }
+                try? await Task.sleep(for: .milliseconds(400)) // silence also ends a request: just start another
+                if self.wakeOn, mine == self.generation { self.newRequest() }
+            }
+        }
+    }
+
+    private func recognised(_ text: String) {
+        let after = WakeWord.after(text)
+        if !awake {
+            guard let after else { return }
+            held = false
+            heard = after
+            wakeUp()
+            onWake?()
+        } else if (after ?? text) != heard {
+            heard = after ?? text
+            changed = .now
+        }
+    }
+
+    private func wakeLevel(_ rms: Float) {
+        guard wakeOn else { return }
+        let now = ContinuousClock.now
+        if rms > Self.threshold { loud = now }
+        guard awake else {
+            if now - since > .seconds(50), now - loud > .seconds(1) { newRequest() } // so the transcript can't grow all day
+            return
+        }
+        guard !held, !ended else { return }
+        if heard.isEmpty {
+            guard now - since > Self.answerWindow else { return }
+            awake = false
+            newRequest()
+            onIdle?()
+        } else if now - changed > .milliseconds(900), now - loud > .milliseconds(500) || now - changed > .milliseconds(2500) {
+            ended = true
+            onEndOfTurn?()
+        }
+    }
+
     private func level(_ rms: Float) {
         guard engine.isRunning else { return }
         if !spoke && heard.isEmpty && ContinuousClock.now - startedAt >= Self.idleLimit { onIdle?(); return }
@@ -262,6 +412,8 @@ struct AssistantView: View {
     @ObservedObject var spike: Spike
     @StateObject private var ear = Listener()
     @AppStorage("v.handsfree") private var handsFree = false
+    @AppStorage("v.wake") private var wake = true // "Hey V" while V is on screen
+    @AppStorage("v.talk") private var talkAsked = false // "Talk to V" was run (Talk.swift)
     @Environment(\.scenePhase) private var scenePhase
     @State private var openNote = "" // what /assistant/open gave, waiting for a tap
     @State private var wasInBackground = true // the first launch counts as an open
@@ -335,12 +487,21 @@ struct AssistantView: View {
                         .onChanged { _ in if !talking { Task { await begin() } } }
                         .onEnded { _ in if talking && !handsFree { Task { await finish() } } })
                     .accessibilityLabel(handsFree ? "Tap to talk" : "Hold to talk")
-                Text(handsFree ? "Tap and talk; a short pause ends your turn." : "Hold to talk. Tap anywhere to stop V.")
+                Text(ear.wakeOn ? "Say “Hey V”, or hold to talk. Tap anywhere to stop V." : handsFree ? "Tap and talk; a short pause ends your turn." : "Hold to talk. Tap anywhere to stop V.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Spacer().frame(height: 30)
             }
             .contentShape(Rectangle())
             .onTapGesture { if working || spike.speaking { interrupt() } } // barge-in by tap
+            HStack {
+                Button { wake.toggle() } label: { // always says truthfully whether the microphone is open, and switches it
+                    Label(ear.wakeOn ? "Listening for Hey V" : wake ? "Hey V is not listening" : "Hey V is off",
+                          systemImage: ear.wakeOn ? "mic.fill" : "mic.slash")
+                        .font(.caption).foregroundStyle(ear.wakeOn ? Color.accentColor : .secondary)
+                }
+                .padding()
+                Spacer()
+            }
             Color.clear.frame(width: 80, height: 80).contentShape(Rectangle())
                 .onLongPressGesture(minimumDuration: 0.8) { showOptions = true }
                 .accessibilityLabel("Options").accessibilityAddTraits(.isButton)
@@ -348,8 +509,17 @@ struct AssistantView: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             // On open (from the background, not a pulled-down notification centre), V offers the held
             // top item (item 191). The server hands it out once, so nothing is fetched mid-turn.
-            if phase == .background { wasInBackground = true }
-            if phase == .active { catchUp() }
+            if phase == .background {
+                wasInBackground = true
+                if ear.wakeOn { // V is off screen: the microphone goes off with it
+                    ear.stopWake()
+                    talking = false
+                }
+            }
+            if phase == .active {
+                catchUp()
+                if talkAsked { talkNow() } else if spike.ready { Task { await startWake() } }
+            }
             guard phase == .active, wasInBackground else { return }
             wasInBackground = false
             guard KeyStore.get() != nil, !AssistantAPI.base.isEmpty, !talking, !working, !spike.speaking else { return }
@@ -369,14 +539,50 @@ struct AssistantView: View {
             if KeyStore.get() == nil || AssistantAPI.base.isEmpty {
                 state = "Not set up: long-press the top-right corner to add the server address and key."
             }
-            if !spike.ready { await spike.load() }
-            ear.onEndOfTurn = { if talking && handsFree { Task { await finish() } } }
+            ear.onEndOfTurn = {
+                guard talking, handsFree || ear.wakeOn else { return }
+                talking = false
+                Task { await finish() }
+            }
+            ear.onWake = { // "Hey V", also while V is talking
+                if working || spike.speaking { interrupt() }
+                AudioServicesPlaySystemSound(1113)
+                talking = true
+            }
             ear.onIdle = { // 30 s of silence in hands-free: stop listening, back to tap to talk
+                if ear.wakeOn {
+                    talking = false
+                    if !wake { ear.stopWake() } // it was opened for one question by "Talk to V"
+                    return
+                }
                 guard talking && handsFree else { return } // holding the button is never cut off
                 talking = false
                 Task { _ = await ear.stop() }
                 state = "Paused after 30 seconds of quiet. Tap to talk."
             }
+            if !spike.ready { await spike.load() }
+            if talkAsked { talkNow() } else { await startWake() }
+        }
+        .onChange(of: talkAsked) { _, asked in if asked { talkNow() } }
+        .onChange(of: wake) { _, on in
+            if on { Task { await startWake() } } else {
+                ear.stopWake()
+                talking = false
+            }
+        }
+        // A call, or headphones coming and going, stops the microphone without saying so.
+        .onReceive(NotificationCenter.default.publisher(for: .AVAudioEngineConfigurationChange).receive(on: RunLoop.main)) { _ in
+            Task { // it settles first, and only a stopped microphone is restarted: restarting sends this again
+                try? await Task.sleep(for: .seconds(1))
+                if ear.stalled { rewake() }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: RunLoop.main)) { n in
+            let kind = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+            if kind == .began {
+                ear.stopWake()
+                talking = false
+            } else if kind == .ended { rewake() }
         }
         .sheet(isPresented: $showOptions, onDismiss: { // the key may have changed, or the conversation been cleared
             shared = []
@@ -469,8 +675,46 @@ struct AssistantView: View {
         state = "Stopped."
     }
 
+    private func startWake() async {
+        guard wake, UIApplication.shared.applicationState != .background, !talking, !ear.wakeOn, KeyStore.get() != nil, !AssistantAPI.base.isEmpty else { return }
+        await openEar()
+    }
+
+    private func openEar() async {
+        if let why = await ear.permitted() { state = why; return }
+        do { try ear.startWake() } catch { state = error.localizedDescription }
+    }
+
+    private func rewake() {
+        guard ear.wakeOn || wake else { return }
+        ear.stopWake()
+        talking = false
+        Task { await startWake() }
+    }
+
+    // "Talk to V" from the Action Button, Siri or a Vocal Shortcut: listen at once, for one question if "Hey V" is off.
+    private func talkNow() {
+        guard UIApplication.shared.applicationState != .background else { return } // taken when V is on screen
+        talkAsked = false
+        Task {
+            if working || spike.speaking { interrupt() }
+            await openEar()
+            if ear.wakeOn { listenForTurn() }
+        }
+    }
+
+    private func listenForTurn() {
+        ear.open(held: false)
+        talking = true
+    }
+
     private func begin() async {
         if working || spike.speaking { interrupt() } // talking over V also stops it
+        if ear.wakeOn {
+            ear.open(held: !handsFree)
+            talking = true
+            return
+        }
         talking = true
         if let why = await ear.permitted() {
             talking = false
@@ -487,8 +731,8 @@ struct AssistantView: View {
         talking = false
         let released = ContinuousClock.now
         spike.playAck()
-        let text = await ear.stop()
-        guard !text.isEmpty else { state = handsFree ? "Tap to talk again." : "I didn't catch that. Hold the button while you talk."; return }
+        let text = ear.wakeOn ? await ear.take() : await ear.stop()
+        guard !text.isEmpty else { state = ear.wakeOn ? "I didn't catch that. Say “Hey V”." : handsFree ? "Tap to talk again." : "I didn't catch that. Hold the button while you talk."; return }
         ask(text, released: released)
     }
 
@@ -503,7 +747,8 @@ struct AssistantView: View {
             var first: Duration?
             var answered = false
             do {
-                try await AssistantAPI.stream(text) { sentence, say in
+                let phone = await PhoneFacts.gather(for: text)
+                try await AssistantAPI.stream(text, phone: phone) { sentence, say in
                     if first == nil { first = ContinuousClock.now - released }
                     answer += (answer.isEmpty ? "" : " ") + sentence
                     spike.enqueue(say)
@@ -530,13 +775,19 @@ struct AssistantView: View {
             if let first { timings = "release → first sentence \(first.components.seconds * 1000 + first.components.attoseconds / 1_000_000_000_000_000) ms" }
             await spike.finished()
             if answered, let first { AssistantAPI.reportTiming(first: first, total: ContinuousClock.now - released) }
-            if handsFree && !Task.isCancelled { await begin() } // hands-free follow-up turn
+            if Task.isCancelled || talking { return }
+            if ear.wakeOn { // a few seconds to follow up without saying "Hey V" again
+                try? await Task.sleep(for: .milliseconds(250)) // V's last word dies away
+                if !Task.isCancelled, !talking, ear.wakeOn { listenForTurn() }
+            } else if handsFree { await begin() } // hands-free follow-up turn
         }
     }
 }
 
 struct OptionsView: View {
     @AppStorage("v.handsfree") private var handsFree = false
+    @AppStorage("v.wake") private var wake = true
+    @AppStorage("v.phoneFacts") private var phoneFacts = false
     @ObservedObject var spike: Spike
     @Environment(\.dismiss) private var dismiss
     @AppStorage("v.base") private var base = ""
@@ -575,9 +826,13 @@ struct OptionsView: View {
                     if !check.isEmpty { Text(check).font(.footnote) }
                 }
                 Section("Voice") {
+                    Toggle("Answer to “Hey V” while V is open", isOn: $wake)
                     Toggle("Hands-free: tap once, a short pause ends your turn", isOn: $handsFree)
                     NavigationLink("Speed test") { SpikeView(spike: spike) }
                 }
+                Section {
+                    Toggle("Use this phone's calendar, reminders, contacts and location", isOn: $phoneFacts)
+                } footer: { Text("Read only, and only what a question needs. It goes to your assistant server with that question.") }
                 Section("Conversation") {
                     Button("Clear conversation", role: .destructive) { clearing = true }.disabled(!hasKey)
                         .confirmationDialog("Clear the conversation on all your devices? This can't be undone.", isPresented: $clearing, titleVisibility: .visible) {

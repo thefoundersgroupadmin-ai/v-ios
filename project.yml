@@ -33,8 +33,8 @@ targets:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: V
-        CFBundleShortVersionString: "0.8.5"
-        CFBundleVersion: "16"
+        CFBundleShortVersionString: "0.9.0"
+        CFBundleVersion: "17"
         NSFaceIDUsageDescription: V asks for Face ID before it runs an action you confirm while the phone is locked.
         CFBundleURLTypes:
           - CFBundleURLName: app.vassistant.v
@@ -48,8 +48,12 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        NSCalendarsFullAccessUsageDescription: V looks at your calendar when you ask about it. It never changes it.
+        NSRemindersFullAccessUsageDescription: V looks at your reminders when you ask about them. It never changes them.
+        NSContactsUsageDescription: V looks up a person you name when you ask for their details.
+        NSLocationWhenInUseUsageDescription: V uses the area you are in when you ask about places or the weather.
         NSCameraUsageDescription: V scans setup and pairing QR codes.
-        NSMicrophoneUsageDescription: V listens while you hold the talk button.
+        NSMicrophoneUsageDescription: V listens for Hey V while it is open, and while you hold the talk button.
         NSSpeechRecognitionUsageDescription: V turns what you say into text on the phone before asking your assistant.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

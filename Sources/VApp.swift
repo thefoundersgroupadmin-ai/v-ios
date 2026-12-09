@@ -121,7 +121,9 @@ final class Spike: ObservableObject {
         defer { busy = false }
         let t = ContinuousClock.now
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+            if AVAudioSession.sharedInstance().category != .playAndRecord { // already listening: don't take the microphone away
+                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+            }
             try AVAudioSession.sharedInstance().setActive(true)
             let m = KokoroAneManager(version: .v3)
             try await m.initialize(preloadVoices: ["af_heart"])

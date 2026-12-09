@@ -138,6 +138,39 @@ final class DidTests: XCTestCase {
     }
 }
 
+final class PhoneNeedTests: XCTestCase {
+    func testOnlyWhatTheQuestionNeeds() {
+        XCTAssertEqual(PhoneNeed.needed(by: "What's on my calendar?"), [.calendar])
+        XCTAssertEqual(PhoneNeed.needed(by: "Where am I?"), [.location])
+        XCTAssertEqual(PhoneNeed.needed(by: "What is Robin's phone number?"), [.contacts])
+        XCTAssertEqual(PhoneNeed.needed(by: "How is the pipeline? Nearly freely listed."), [])
+        XCTAssertEqual(PhoneNeed.possibleNames(in: "What is Robin's phone number?"), ["robin"])
+    }
+
+    func testTooMuchLosesItsLastItems() {
+        let rows = (0..<200).map { ["title": "Item \($0) " + String(repeating: "x", count: 80)] }
+        let out = PhoneNeed.trimmed(["reminders": rows, "place": "Springfield"])
+        XCTAssertLessThanOrEqual(try JSONSerialization.data(withJSONObject: out).count, 8192)
+        XCTAssertEqual((out["reminders"] as? [[String: String]])?.first?["title"], rows[0]["title"])
+        XCTAssertEqual(out["place"] as? String, "Springfield")
+    }
+}
+
+final class WakeWordTests: XCTestCase {
+    func testWhatFollowsTheWord() {
+        XCTAssertEqual(WakeWord.after("Hey V, what needs me today?"), "what needs me today?")
+        XCTAssertEqual(WakeWord.after("so anyway hey vee call Sam"), "call Sam")
+        XCTAssertEqual(WakeWord.after("Hey V."), "")
+        XCTAssertEqual(WakeWord.after("hey V stop hey V what's next"), "what's next")
+    }
+
+    func testOtherTalkIsNotTheWord() {
+        for t in ["hey Victor", "they vie for it", "hey we should go", "put the TV on", "hey there", "V"] {
+            XCTAssertNil(WakeWord.after(t), t)
+        }
+    }
+}
+
 final class SayTests: XCTestCase {
     func testTheSpokenFormIsKeptAndAnEmptyOneIsNot() {
         func e(_ data: String) -> AnswerStream.Event? { var p = AnswerStream(); _ = p.feed("event: sentence"); return p.feed("data: " + data) }
