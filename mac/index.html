@@ -135,7 +135,7 @@ dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
   <div class="convo" id="convo">
     <section class="panel" id="p-setup" hidden>
       <h3>Connect V to your OS</h3>
-      <p>In your OS, open Integrations, then V phone app, and copy the setup link or the key. Paste it in Options. It stays in this browser only.</p>
+      <p>In your OS, open Integrations, then V phone app, and copy the setup link. Paste it in Options. It stays in this browser only.</p>
       <div class="row"><button class="btn pri press" data-open-opts>Paste setup link</button></div>
     </section>
     <section class="panel" id="p-off" hidden>
@@ -177,8 +177,7 @@ dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
   <input type="password" id="setup" autocomplete="off" spellcheck="false" placeholder="vapp://setup?... or the key">
   <p class="note" id="keynote"></p>
   <div class="line"><input type="checkbox" id="hf"><label for="hf" style="margin:0;color:var(--t1)">Hands-free: listen again after each answer</label></div>
-  <label for="voice">Voice</label>
-  <select id="voice"><option value="kokoro">Kokoro, the phone's voice (runs in this browser)</option><option value="system">This Mac's system voice</option></select>
+  <label>Voice</label>
   <p class="note" id="voicenote"></p>
   <p class="note" style="margin-top:16px">Speech recognition uses Chrome's built-in service, which sends your audio to Google. A local Whisper option will come later.</p>
   <div class="row"><button class="btn sec press" id="forget">Forget key</button><button class="btn pri press" id="save">Done</button></div>
@@ -187,27 +186,25 @@ dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
 <script type="module">
 const $ = s => document.querySelector(s);
 const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULT_BASE = '/api/founderos/public/v1';
 const store = {
   get key(){ return localStorage.getItem('v.key') || '' },
-  get base(){ return localStorage.getItem('v.base') || DEFAULT_BASE },
+  get base(){ return localStorage.getItem('v.base') || '' },
   get hf(){ return localStorage.getItem('v.hf') === '1' },
-  get voice(){ return localStorage.getItem('v.voice') || 'kokoro' },
 };
 
-// A pasted vapp://setup link gives the key and the server's path; a bare key keeps the default path.
+// A pasted vapp://setup link gives the key and the server's path; a bare key keeps the path saved before.
 // The proxy forwards to the OS on this Mac, so only the path of base is used here.
 export function parseSetup(s){
   s = s.trim();
   if (!s) return null;
-  if (!s.includes('://')) return /^\S{8,}$/.test(s) ? { key: s, base: DEFAULT_BASE } : null;
+  if (!s.includes('://')) return /^\S{8,}$/.test(s) && store.base ? { key: s, base: store.base } : null;
   try {
     const u = new URL(s);
     const key = u.searchParams.get('key'), base = u.searchParams.get('base');
-    if (!key) return null;
-    const b = base ? new URL(base) : null;
-    if (b && b.protocol !== 'http:' && b.protocol !== 'https:') return null;
-    return { key, base: b ? b.pathname.replace(/\/$/, '') : DEFAULT_BASE };
+    if (!key || !base) return null;
+    const b = new URL(base);
+    if (b.protocol !== 'http:' && b.protocol !== 'https:') return null;
+    return { key, base: b.pathname.replace(/\/$/, '') };
   } catch { return null; }
 }
 
@@ -250,14 +247,13 @@ const hist = new Array(32).fill(0);
 $('#wave').innerHTML = '<b></b>'.repeat(24);
 const bars = [...$('#wave').children];
 function rms(an, buf){ an.getFloatTimeDomainData(buf); let s = 0; for (const v of buf) s += v*v; return Math.sqrt(s/buf.length); }
-const simVoice = t => Math.min(1, .12 + .7*Math.max(0, Math.sin(t*6.3)*Math.sin(t*1.7+.6)) + .18*Math.abs(Math.sin(t*15.1+Math.sin(t*2.3))));
 let last = performance.now(), frame = 0;
 function loop(now){
   const dt = Math.min(.05, (now-last)/1000); last = now; const t = now/1000; frame++;
   const live = screen === 'offline' ? 'off' : S.orb;
   let lvl = 0;
   if (live === 'listening' && S.mic) lvl = Math.min(1, rms(S.mic.an, S.mic.buf) * 7);
-  else if (live === 'speaking') lvl = S.out ? Math.min(1, rms(S.out.an, S.out.buf) * 5) : simVoice(t*1.15) * .9; // system voice gives no level
+  else if (live === 'speaking' && S.out) lvl = Math.min(1, rms(S.out.an, S.out.buf) * 5);
   S.level += (lvl - S.level) * Math.min(1, dt*14);
   if (frame % 2 === 0){ hist.shift(); hist.push(live === 'thinking' ? .18 + .14*Math.sin(t*5) : S.level); }
   const k = RM ? .3 : 1;
@@ -291,47 +287,37 @@ function audio(){
   return ctx;
 }
 
-// Kokoro (af_heart, the phone's voice) in the browser; the system voice speaks until it is ready,
-// and takes over for good if Kokoro runs slower than real time on this Mac.
-const K = { tts:null, state:'off', note:'' };
+// The voice is Kokoro's Heart (af_heart), the phone's voice, spoken by v-mac on this Mac: POST /tts gives
+// one sentence as WAV. Nothing else ever speaks: if /tts can't, the page says the voice is unavailable.
+const K = { state:'loading', note:'Loading the voice on this Mac.' };
 function voiceNote(){
-  const want = store.voice === 'kokoro';
-  const n = !want ? 'Speaking with the system voice.' : K.state === 'ready' ? 'Speaking with Kokoro.' : K.note;
-  $('#voicenote').textContent = n;
+  $('#voicenote').textContent = K.state === 'ready' ? "Kokoro, Heart voice (the phone's), running on this Mac." : K.note;
   const chip = $('#voicechip');
-  chip.hidden = !want || K.state === 'ready';
-  chip.lastElementChild.textContent = K.state === 'slow' ? 'System voice: Kokoro too slow' : K.state === 'failed' ? 'System voice: Kokoro failed' : 'System voice while Kokoro loads';
+  chip.hidden = K.state === 'ready';
+  chip.className = 'chip ' + (K.state === 'failed' ? 'bad' : 'warn');
+  chip.lastElementChild.textContent = K.state === 'failed' ? 'Voice unavailable' : 'Voice loading';
 }
-async function loadKokoro(){
-  if (K.state !== 'off' || store.voice !== 'kokoro') return;
-  K.state = 'loading'; K.note = 'Kokoro is downloading (about 90 MB, once); the system voice speaks meanwhile.'; voiceNote();
+function voiceDown(why){ K.state = 'failed'; K.note = 'Voice unavailable: ' + why + '. Answers show as text only.'; voiceNote(); }
+async function warmVoice(){
   try {
-    const { KokoroTTS } = await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm');
-    let pct = {};
-    K.tts = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', { dtype:'q8', device:'wasm',
-      progress_callback: e => { if (e.status === 'progress' && e.total){ pct[e.file] = [e.loaded, e.total];
-        const [a,b] = Object.values(pct).reduce(([x,y],[l,t]) => [x+l,y+t], [0,0]);
-        K.note = `Kokoro is downloading, ${Math.round(100*a/b)}%; the system voice speaks meanwhile.`; voiceNote(); } } });
-    K.state = 'ready'; K.note = '';
-  } catch (e) {
-    K.state = 'failed'; K.note = 'Kokoro could not load here (' + (e.message || e) + '), so the system voice speaks.';
-  }
-  voiceNote();
+    const r = await fetch('/tts');
+    const j = await r.json().catch(() => ({}));
+    if (r.ok){ K.state = 'ready'; voiceNote(); } else voiceDown(j.error || r.status);
+  } catch { voiceDown('V for Mac is not running'); }
 }
 
 const Q = { items:[], playing:false, epoch:0, onEmpty:null, synth: Promise.resolve() };
 function speak(text){
   const ep = Q.epoch;
-  let item;
-  if (store.voice === 'kokoro' && K.state === 'ready'){
-    const t0 = performance.now();
-    const p = Q.synth = Q.synth.then(() => ep === Q.epoch ? K.tts.generate(text, { voice:'af_heart' }) : null).then(a => {
-      if (a){ const took = (performance.now()-t0)/1000, dur = a.audio.length / a.sampling_rate;
-        if (took > dur * 1.5 && dur > 1){ K.state = 'slow'; K.note = `Kokoro took ${took.toFixed(1)} s for ${dur.toFixed(1)} s of speech here, so the system voice speaks.`; voiceNote(); } }
-      return a; }, () => null);
-    item = { text, wav: p };
-  } else item = { text, wav: null };
-  Q.items.push(item);
+  // one request at a time, so the next sentence is made while this one plays
+  const wav = Q.synth = Q.synth.then(async () => {
+    if (ep !== Q.epoch || K.state === 'failed') return null;
+    const r = await fetch('/tts', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text }) });
+    if (!r.ok){ const j = await r.json().catch(() => ({})); voiceDown(j.error || r.status); return null; }
+    if (K.state !== 'ready'){ K.state = 'ready'; voiceNote(); }
+    return audio().decodeAudioData(await r.arrayBuffer());
+  }).catch(e => { voiceDown(e.message); return null; });
+  Q.items.push({ text, wav });
   if (!Q.playing) play();
 }
 async function play(){
@@ -339,35 +325,23 @@ async function play(){
   const ep = Q.epoch;
   while (Q.items.length && ep === Q.epoch){
     const it = Q.items.shift();
-    setOrb('speaking');
-    const a = it.wav ? await it.wav : null;
+    const b = await it.wav;
     if (ep !== Q.epoch) break;
-    if (a) await playWav(a, ep); else await sayWithSystem(it.text);
+    if (b){ setOrb('speaking'); await playBuffer(b); }
     markSpoken(it.text);
   }
   Q.playing = false;
   if (ep === Q.epoch && Q.onEmpty) Q.onEmpty();
 }
-function playWav(a, ep){
-  const c = audio();
-  const b = c.createBuffer(1, a.audio.length, a.sampling_rate); b.copyToChannel(a.audio, 0);
-  const src = c.createBufferSource(); src.buffer = b; src.connect(S.outNode.an);
+function playBuffer(b){
+  const src = audio().createBufferSource(); src.buffer = b; src.connect(S.outNode.an);
   S.out = S.outNode; Q.src = src;
   return new Promise(res => { src.onended = () => { S.out = null; res(); }; src.start(); });
-}
-function sayWithSystem(text){
-  return new Promise(res => {
-    const u = new SpeechSynthesisUtterance(text);
-    const v = speechSynthesis.getVoices().find(v => /Samantha|Ava|Allison/.test(v.name)) || speechSynthesis.getVoices().find(v => v.lang === 'en-US');
-    if (v) u.voice = v;
-    u.onend = u.onerror = () => res();
-    speechSynthesis.speak(u);
-  });
 }
 function stopSpeaking(){
   Q.epoch++; Q.items = []; Q.synth = Promise.resolve(); Q.onEmpty = null;
   try { Q.src && Q.src.stop(); } catch {}
-  speechSynthesis.cancel(); S.out = null;
+  S.out = null;
 }
 
 /* ---------- the server ---------- */
@@ -422,7 +396,7 @@ function addSentence(text, cls){
 function markSpoken(text){ for (const s of $('#a').children) if (s.textContent === text + ' ' && !s.classList.contains('done')){ s.classList.add('done'); break; } }
 
 async function ask(text){
-  if (!store.key){ show('setup'); return; }
+  if (!store.key || !store.base){ show('setup'); return; }
   const turn = ++S.turn;
   stopSpeaking(); clearAnswer(); $('#cards').textContent = '';
   $('#q').textContent = '“' + text + '”';
@@ -593,7 +567,7 @@ addEventListener('keyup', e => { if (e.code === 'Space' && spaceHow){ e.preventD
 function openOpts(){
   $('#setup').value = '';
   $('#keynote').textContent = store.key ? 'A key is saved in this browser. Paste a new one to replace it.' : 'No key yet.';
-  $('#hf').checked = store.hf; $('#voice').value = store.voice; voiceNote();
+  $('#hf').checked = store.hf; voiceNote();
   $('#opts').showModal();
 }
 $('#optsbtn').onclick = openOpts;
@@ -602,14 +576,12 @@ $('#save').onclick = () => {
   const v = $('#setup').value;
   if (v.trim()){
     const s = parseSetup(v);
-    if (!s){ $('#keynote').textContent = "That isn't a setup link or a key."; return; }
+    if (!s){ $('#keynote').textContent = store.base ? "That isn't a setup link or a key." : 'Paste the whole setup link the first time: it carries the server address.'; return; }
     localStorage.setItem('v.key', s.key); localStorage.setItem('v.base', s.base);
   }
   localStorage.setItem('v.hf', $('#hf').checked ? '1' : '0');
-  localStorage.setItem('v.voice', $('#voice').value);
   $('#setup').value = '';
   $('#opts').close();
-  if (store.voice === 'kokoro') loadKokoro();
   show(store.key ? 'ready' : 'setup');
   if (store.key) greet();
 };
@@ -642,11 +614,11 @@ document.addEventListener('visibilitychange', () => {
   else if (hiddenAt && Date.now() - hiddenAt > 60_000 && S.orb === 'idle' && screen === 'ready') greet();
 });
 
-speechSynthesis.getVoices();
 show(store.key ? 'ready' : 'setup');
 voiceNote();
-if (store.key){ greet(); loadKokoro(); }
-window.V = { ask, parseSetup, state: () => ({ orb: S.orb, screen, kokoro: K.state }) }; // for checks from the console
+warmVoice();
+if (store.key) greet();
+window.V = { ask, parseSetup, state: () => ({ orb: S.orb, screen, voice: K.state }) }; // for checks from the console
 </script>
 </body>
 </html>

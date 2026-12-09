@@ -4,18 +4,25 @@
     v-mac            start the server if it isn't running, then open V in Chrome
     v-mac --serve    run the server in the foreground
 
+V speaks with Kokoro (voice af_heart, the phone's voice), run here by kokoro-onnx: POST /tts {"text"}
+answers one sentence as audio/wav. The model and voices live in ~/.v-mac (install: see README);
+without them /tts answers 503 and the page says the voice is unavailable. It never swaps in another voice.
+
 Env: V_MAC_PORT (default 8790), V_MAC_UPSTREAM (default http://127.0.0.1:8801).
 The proxy streams responses through unbuffered, so server-sent events arrive as they are sent.
 It never logs or stores request headers or bodies: the key lives only in the page's localStorage.
 """
 import http.client
+import io
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
+import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -24,6 +31,39 @@ UPSTREAM = urllib.parse.urlsplit(os.environ.get("V_MAC_UPSTREAM", "http://127.0.
 PASS_REQ = ("authorization", "content-type", "accept")
 PASS_RESP = ("content-type", "cache-control", "retry-after")
 MAX_BODY = 1 << 20
+HOME = os.path.expanduser("~/.v-mac")
+VENV_PY = os.path.join(HOME, "venv", "bin", "python")
+VOICE = "af_heart"  # the phone's voice (Sources/VApp.swift), at its default speed
+
+_tts, _tts_err, _tts_lock = None, None, threading.Lock()
+
+
+def kokoro():
+    """The model, loaded once on first use and kept (about 250 MB)."""
+    global _tts, _tts_err
+    with _tts_lock:
+        if _tts is None and _tts_err is None:
+            try:
+                from kokoro_onnx import Kokoro
+                _tts = Kokoro(os.path.join(HOME, "kokoro-v1.0.int8.onnx"), os.path.join(HOME, "voices-v1.0.bin"))
+            except Exception as e:  # not installed, or the files are missing
+                _tts_err = "%s: %s" % (type(e).__name__, e)
+    return _tts
+
+
+def speak_wav(text):
+    k = kokoro()
+    if k is None:
+        return None
+    with _tts_lock:  # one sentence at a time: the model is not shared across threads
+        samples, rate = k.create(text, voice=VOICE, speed=1.0, lang="en-us")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((samples.clip(-1, 1) * 32767).astype("<i2").tobytes())  # numpy array from kokoro-onnx
+    return buf.getvalue()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -35,6 +75,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/"):
             return self.proxy()
+        if self.path == "/tts":  # warm the voice; 200 when it can speak
+            ok = kokoro() is not None
+            return self.reply(200 if ok else 503, "application/json", json.dumps({"voice": VOICE} if ok else {"error": "voice unavailable: %s" % _tts_err}).encode())
         if self.path == "/healthz":
             return self.reply(200, "application/json", b'{"v":"mac"}')
         if self.path in ("/", "/index.html"):
@@ -45,6 +88,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/api/"):
             return self.proxy()
+        if self.path == "/tts":
+            return self.tts()
         self.reply(404, "text/plain", b"not found")
 
     do_DELETE = do_POST
@@ -56,6 +101,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def tts(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            text = json.loads(self.rfile.read(min(n, 8192)) or b"{}").get("text", "").strip()[:1000]
+        except ValueError:
+            text = ""
+        if not text:
+            return self.reply(400, "application/json", b'{"error":"no text"}')
+        wav = speak_wav(text)
+        if wav is None:
+            return self.reply(503, "application/json", json.dumps({"error": "voice unavailable: %s" % _tts_err}).encode())
+        self.reply(200, "audio/wav", wav)
 
     def proxy(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -106,7 +164,8 @@ def main():
         return
     if not running():
         log = open(os.path.expanduser("~/Library/Logs/v-mac.log"), "ab")
-        subprocess.Popen([sys.executable, os.path.realpath(__file__), "--serve"], stdout=log, stderr=log,
+        py = VENV_PY if os.path.exists(VENV_PY) else sys.executable  # the venv has kokoro-onnx
+        subprocess.Popen([py, os.path.realpath(__file__), "--serve"], stdout=log, stderr=log,
                          stdin=subprocess.DEVNULL, start_new_session=True)
         for _ in range(50):
             if running():

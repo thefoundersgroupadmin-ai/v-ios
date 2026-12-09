@@ -71,5 +71,35 @@ class ProxyTest(unittest.TestCase):
         self.assertIn(b"<!DOCTYPE html>", c.getresponse().read())
 
 
+class TtsTest(unittest.TestCase):
+    def test_tts_speaks_a_sentence_as_wav_with_the_heart_voice(self):
+        class Fake:
+            def create(self, text, voice, speed, lang):
+                seen["voice"] = voice
+                import numpy
+                return numpy.zeros(2400, dtype="float32"), 24000
+        try:
+            import numpy  # noqa: F401  (only in the venv)
+        except ImportError:
+            self.skipTest("numpy is in ~/.v-mac/venv")
+        vmac._tts, vmac._tts_err = Fake(), None
+        px = serve(vmac.Handler)
+        c = http.client.HTTPConnection("127.0.0.1", px.server_port, timeout=5)
+        c.request("POST", "/tts", body=b'{"text":"Hello."}', headers={"Content-Type": "application/json"})
+        r = c.getresponse()
+        self.assertEqual((r.status, r.getheader("Content-Type")), (200, "audio/wav"))
+        self.assertEqual(r.read()[:4], b"RIFF")
+        self.assertEqual(seen["voice"], "af_heart")
+
+    def test_no_model_is_an_honest_503_never_another_voice(self):
+        vmac._tts, vmac._tts_err = None, "FileNotFoundError: no model"
+        px = serve(vmac.Handler)
+        c = http.client.HTTPConnection("127.0.0.1", px.server_port, timeout=5)
+        c.request("POST", "/tts", body=b'{"text":"Hello."}', headers={"Content-Type": "application/json"})
+        r = c.getresponse()
+        self.assertEqual(r.status, 503)
+        self.assertIn(b"voice unavailable", r.read())
+
+
 if __name__ == "__main__":
     unittest.main()
