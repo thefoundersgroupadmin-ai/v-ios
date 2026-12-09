@@ -86,15 +86,15 @@ final class AlertLinkTests: XCTestCase {
 }
 
 final class ConfirmCardTests: XCTestCase {
-    let hash = String(repeating: "a1", count: 32)
+    let cardHash = String(repeating: "a1", count: 32)
 
     func testAFullCard() {
         var p = AnswerStream()
         _ = p.feed("event: confirm")
-        let e = p.feed(#"data: {"id":"0b6f-11","hash":"\#(hash)","expiresAt":"2026-12-09T10:00:00Z","card":{"title":"Send an email","recipient":"Sam","channel":"email","preview":"Hi Sam, the deck is attached.","untrusted":true}}"#)
+        let e = p.feed(#"data: {"id":"0b6f-11","hash":"\#(cardHash)","expiresAt":"2026-12-09T10:00:00Z","card":{"title":"Send an email","recipient":"Sam","channel":"email","preview":"Hi Sam, the deck is attached.","untrusted":true}}"#)
         guard case .confirm(let c)? = e else { return XCTFail("\(String(describing: e))") }
         XCTAssertEqual(c.id, "0b6f-11")
-        XCTAssertEqual(c.hash, hash)
+        XCTAssertEqual(c.hash, cardHash)
         XCTAssertTrue(c.untrusted)
         XCTAssertEqual(c.spoken, "Send an email to Sam by email: Hi Sam, the deck is attached. Tap to confirm.")
         XCTAssertFalse(c.expired(at: ISO8601DateFormatter().date(from: "2026-12-09T09:59:59Z")!))
@@ -102,14 +102,14 @@ final class ConfirmCardTests: XCTestCase {
     }
 
     func testAMinimalCard() {
-        let c = ConfirmCard(["id": "x1", "hash": hash, "expiresAt": "2026-12-09T10:00:00Z", "card": ["title": "Add a task"]])
+        let c = ConfirmCard(["id": "x1", "hash": cardHash, "expiresAt": "2026-12-09T10:00:00Z", "card": ["title": "Add a task"]])
         XCTAssertEqual(c?.recipient, nil)
         XCTAssertEqual(c?.untrusted, false)
         XCTAssertEqual(c?.spoken, "Add a task. Tap to confirm.")
     }
 
     func testABadCardIsDropped() {
-        let good: [String: Any] = ["id": "x1", "hash": hash, "expiresAt": "2026-12-09T10:00:00Z", "card": ["title": "T"]]
+        let good: [String: Any] = ["id": "x1", "hash": cardHash, "expiresAt": "2026-12-09T10:00:00Z", "card": ["title": "T"]]
         for (k, v) in [("id", "" as Any), ("id", "../x"), ("hash", "short"), ("hash", String(repeating: "z", count: 64)),
                        ("expiresAt", "soon"), ("card", ["title": ""]), ("card", "nope")] {
             var j = good; j[k] = v
