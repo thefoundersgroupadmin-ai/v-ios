@@ -5,11 +5,14 @@ import SwiftUI
 // speed spike: how long from "speak" to V's first word, with Kokoro af_heart on the phone.
 // shortcut: a measuring screen only; the real V (speech in, Claude, sentence-by-sentence speech) comes after these numbers.
 // One app, a mode per device, chosen once on first open. vapp://mode/assistant|dashboard|choose
-// (typed in Safari) changes it later; in the dashboard, the top-right corner opens PhoneBox's options.
+// (typed in Safari) changes it later; in the dashboard, a long press on the top-right corner opens
+// PhoneBox's options.
 @main
 struct VApp: App {
     @AppStorage("v.mode") private var mode = ""
     @StateObject private var pairing = PairingStore()
+    @State private var showVersion = true
+    static let version = "V \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))"
 
     var body: some Scene {
         WindowGroup {
@@ -27,11 +30,22 @@ struct VApp: App {
                         .ignoresSafeArea()
                         .statusBarHidden(true)
                         .persistentSystemOverlays(.hidden)
+                        .overlay(alignment: .bottomLeading) {
+                            if showVersion { // 5 s on launch, so an install can be checked
+                                Text(VApp.version).font(.caption2.monospaced()).foregroundStyle(.gray).padding(8)
+                            }
+                        }
+                        .task {
+                            try? await Task.sleep(for: .seconds(5))
+                            showVersion = false
+                        }
                         .onAppear { UIApplication.shared.isIdleTimerDisabled = true } // a desk panel stays on
                 default:
                     ModePicker(mode: $mode)
                 }
             }
+            .persistentSystemOverlays(mode == "dashboard" ? .hidden : .automatic)
+            .statusBarHidden(mode == "dashboard")
             .onOpenURL { url in
                 if url.scheme == "vapp", url.host == "mode" {
                     let m = url.lastPathComponent
