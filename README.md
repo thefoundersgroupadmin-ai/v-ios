@@ -14,5 +14,13 @@ Kokoro voice as the phone (af_heart) through kokoro-onnx. Setup, once:
     # https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0
     ln -s "$PWD/mac/v-mac.py" ~/.local/bin/v-mac
 
-Then run `v-mac` and paste the setup link in Options. The key stays in the browser's localStorage. Speech
-recognition is Chrome's, which sends audio to Google. Tests: `~/.v-mac/venv/bin/python -m unittest mac/test_v_mac.py`.
+"Hey V" on the Mac (off until you switch it on in Options) is recognised locally, and so is the question after
+it. It also needs, once:
+
+    uv pip install -p ~/.v-mac/venv/bin/python sherpa-onnx==2.0.4 sounddevice==0.5.6
+    # unpacked into ~/.v-mac/wake, from https://github.com/k2-fsa/sherpa-onnx/releases
+    #   kws-models: sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2 (Apache-2.0)
+    #   asr-models: sherpa-onnx-moonshine-tiny-en-int8.tar.bz2 (MIT), silero_vad.onnx (MIT)
+
+Then run `v-mac` and paste the setup link in Options. The key stays in the browser's localStorage. With
+"Hey V" off, speech recognition is Chrome's, which sends audio to Google. Tests: `~/.v-mac/venv/bin/python -m unittest mac/test_v_mac.py`.

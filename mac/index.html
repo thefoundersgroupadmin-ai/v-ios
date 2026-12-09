@@ -32,6 +32,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .chip.bad{color:var(--fail)} .chip.bad i{background:var(--fail)}
 .chip.warn{color:var(--caution)} .chip.warn i{background:var(--caution)}
 .chip.hf{color:var(--listen)} .chip.hf i{background:var(--listen)}
+.chip.off i{background:var(--t3)}
 .chip[hidden]{display:none}
 .iconbtn{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--k3);box-shadow:inset 0 0 0 .5px var(--hl2);flex:none}
 .iconbtn:hover{background:var(--k4)}
@@ -131,6 +132,7 @@ dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
     <div class="chips">
       <span class="chip" id="conn"><i></i><span>This Mac</span></span>
       <span class="chip warn" id="voicechip" hidden><i></i><span></span></span>
+      <button class="chip press" id="wakechip" hidden><i></i><span></span></button>
       <span class="chip hf" id="hfchip" hidden><i></i>Hands-free</span>
     </div>
     <button class="iconbtn press" id="optsbtn" aria-label="Options"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
@@ -186,10 +188,12 @@ dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
   <input type="password" id="setup" autocomplete="off" spellcheck="false" placeholder="vapp://setup?... or the key">
   <p class="note" id="keynote"></p>
   <div class="drop" id="drop">Or paste the setup code: screenshot the QR code to the clipboard (<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Cmd</kbd><kbd>4</kbd>), then press <kbd>Cmd</kbd><kbd>V</kbd> here. You can also drop an image of it here.</div>
+  <div class="line"><input type="checkbox" id="wake"><label for="wake" style="margin:0;color:var(--t1)">Answer to &ldquo;Hey V&rdquo;</label></div>
+  <p class="note" id="wakenote"></p>
   <div class="line"><input type="checkbox" id="hf"><label for="hf" style="margin:0;color:var(--t1)">Hands-free: listen again after each answer</label></div>
   <label>Voice</label>
   <p class="note" id="voicenote"></p>
-  <p class="note" style="margin-top:16px">Speech recognition uses Chrome's built-in service, which sends your audio to Google. A local Whisper option will come later.</p>
+  <p class="note" id="earnote" style="margin-top:16px"></p>
   <p class="note" id="clearnote"></p>
   <div class="row"><button class="btn sec press" id="clear" style="margin-right:auto">Clear conversation</button><button class="btn sec press" id="forget">Forget key</button><button class="btn pri press" id="save">Done</button></div>
 </dialog>
@@ -220,6 +224,7 @@ export function parseSetup(s){
 }
 
 /* ---------- state ---------- */
+const W = { on:false, problem:'', level:0 }; // "Hey V", as v-mac last reported it
 const S = { orb:'idle', level:0, mic:null, out:null, turn:0, abort:null };
 let screen = 'ready'; // ready | setup | offline | key | mic
 function show(s, text){
@@ -242,10 +247,10 @@ function render(){
   l.className = 'slabel c-' + (live === 'off' ? 'off' : S.orb);
   $('#wave').classList.toggle('sp', S.orb === 'speaking');
   $('#talk').classList.toggle('held', S.orb === 'listening');
-  $('#talk-t').textContent = S.orb === 'listening' ? (store.hf ? 'Listening, tap to stop' : 'Let go to send')
+  $('#talk-t').textContent = S.orb === 'listening' ? (hears() ? 'Listening' : store.hf ? 'Listening, tap to stop' : 'Let go to send')
     : S.orb === 'thinking' || S.orb === 'speaking' ? 'Stop' : store.hf ? 'Tap to talk' : 'Hold to talk';
   $('#hfchip').hidden = !store.hf;
-  $('#hint').innerHTML = store.hf ? 'Tap <kbd>Space</kbd> or the orb to start; V listens again after each answer' : 'Hold <kbd>Space</kbd> or the orb, let go to send';
+  $('#hint').innerHTML = W.on && !W.problem ? 'Say &ldquo;Hey V&rdquo;, or hold <kbd>Space</kbd> or the orb' : store.hf ? 'Tap <kbd>Space</kbd> or the orb to start; V listens again after each answer' : 'Hold <kbd>Space</kbd> or the orb, let go to send';
 }
 
 /* ---------- orb engine (round-2 design), driven by the real mic and voice levels ---------- */
@@ -263,7 +268,8 @@ function loop(now){
   const dt = Math.min(.05, (now-last)/1000); last = now; const t = now/1000; frame++;
   const live = screen === 'offline' ? 'off' : S.orb;
   let lvl = 0;
-  if (live === 'listening' && S.mic) lvl = Math.min(1, rms(S.mic.an, S.mic.buf) * 7);
+  if (live === 'listening' && W.on) lvl = Math.min(1, W.level * 7);
+  else if (live === 'listening' && S.mic) lvl = Math.min(1, rms(S.mic.an, S.mic.buf) * 7);
   else if (live === 'speaking' && S.out) lvl = Math.min(1, rms(S.out.an, S.out.buf) * 5);
   S.level += (lvl - S.level) * Math.min(1, dt*14);
   if (frame % 2 === 0){ hist.shift(); hist.push(live === 'thinking' ? .18 + .14*Math.sin(t*5) : S.level); }
@@ -340,7 +346,10 @@ function speakPart(text, sentence){
     const r = await fetch('/tts', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ text }) });
     if (!r.ok){ const j = await r.json().catch(() => ({})); voiceDown(j.error || r.status); return null; }
     if (K.state !== 'ready'){ K.state = 'ready'; voiceNote(); }
-    return audio().decodeAudioData(await r.arrayBuffer());
+    const raw = await r.arrayBuffer(), copy = raw.slice(0);
+    const b = await audio().decodeAudioData(raw);
+    b.wav = copy; // for v-mac to play, if Chrome won't
+    return b;
   }).catch(e => { voiceDown(e.message); return null; });
   Q.items.push({ text: sentence, wav });
   if (!Q.playing) play();
@@ -358,7 +367,12 @@ async function play(){
   Q.playing = false;
   if (ep === Q.epoch && Q.onEmpty) Q.onEmpty();
 }
-function playBuffer(b){
+async function playBuffer(b){
+  if (audio().state !== 'running') await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 400))]);
+  if (ctx.state !== 'running'){ // nobody has clicked in this window yet, so Chrome keeps it silent
+    await fetch('/play', { method:'POST', body: b.wav }).catch(() => {});
+    return;
+  }
   const src = audio().createBufferSource(); src.buffer = b; src.connect(S.outNode.an);
   S.out = S.outNode; Q.src = src;
   return new Promise(res => { src.onended = () => { S.out = null; res(); }; src.start(); });
@@ -488,7 +502,8 @@ async function ask(text){
 }
 function finish(turn){
   if (turn !== S.turn) return;
-  const after = () => { if (turn !== S.turn) return; setOrb('idle'); if (store.hf && screen === 'ready') listen(); };
+  const after = () => { if (turn !== S.turn) return; setOrb('idle'); if (screen !== 'ready') return;
+    if (hears() || store.hf) listen(); };
   if (Q.playing || Q.items.length) Q.onEmpty = after; else after();
 }
 function stopAll(){ S.turn++; S.abort && S.abort.abort(); stopSpeaking(); stopListening(true); setOrb('idle'); }
@@ -560,8 +575,18 @@ async function openMic(){
   }
 }
 function closeMic(){ if (S.mic){ S.mic.st.getTracks().forEach(t => t.stop()); S.mic = null; } }
-async function listen(){
+// With "Hey V" on, every question is recognised on this Mac by v-mac; Chrome's recognition isn't used.
+const hears = () => W.on && !W.problem;
+let wakeQ = Promise.resolve(); // in order: a quick release must not overtake its hold
+const wakeDo = what => wakeQ = wakeQ.then(() => fetch('/wake', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ do: what }) })).catch(() => {});
+async function listen(how = 'listen'){
   if (!store.key){ show('setup'); return; }
+  if (hears()){
+    if (S.orb === 'listening') return;
+    stopAll(); setOrb('listening');
+    if (how === 'hold'){ clearAnswer(); $('#q').textContent = ''; } // a follow-up leaves the answer up
+    await wakeDo(how); return;
+  }
   if (!SR){ show('mic', 'This browser has no speech recognition. Use Chrome.'); return; }
   if (S.orb === 'listening') return;
   stopAll();
@@ -596,6 +621,7 @@ async function listen(){
   rec.start();
 }
 function stopListening(cancel){
+  if (hears()){ if (S.orb === 'listening') wakeDo(cancel ? 'cancel' : 'release'); return; }
   if (cancel){ const r = rec; rec = null; if (r) r.abort(); closeMic(); return; }
   if (rec) rec.stop(); else if (S.orb === 'listening') { closeMic(); setOrb('idle'); }
 }
@@ -603,6 +629,7 @@ function stopListening(cancel){
 /* ---------- controls: hold (push-to-talk) or tap (hands-free) ---------- */
 function press(){ quiet = 0;
   if (S.orb === 'thinking' || S.orb === 'speaking'){ stopAll(); return 'stopped'; }
+  if (hears()){ if (S.orb === 'listening') wakeDo('hold'); else listen('hold'); return 'hold'; }
   if (store.hf){ if (S.orb === 'listening') stopListening(false); else listen(); return 'hf'; }
   listen(); return 'hold';
 }
@@ -622,7 +649,35 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { if (e.code === 'Space' && spaceHow){ e.preventDefault(); release(spaceHow); spaceHow = null; } });
 
 /* ---------- options ---------- */
+const es = new EventSource('/wake');
+const on = (ev, f) => es.addEventListener(ev, e => f(JSON.parse(e.data)));
+on('state', d => { W.on = d.on; W.problem = d.problem; wakeNote(); render(); });
+on('wake', () => {
+  if (!store.key || !store.base){ show('setup'); wakeDo('cancel'); return; }
+  S.turn++; S.abort && S.abort.abort(); stopSpeaking(); // "Hey V" while V talks stops it
+  clearAnswer(); $('#q').textContent = ''; setOrb('listening');
+});
+on('level', d => { W.level = d.v; });
+on('heard', d => { $('#p-open').hidden = true; ask(d.text); });
+on('quiet', () => { if (S.orb === 'listening') setOrb('idle'); });
+es.onerror = () => { W.on = false; W.problem = ''; wakeNote(); render(); if (S.orb === 'listening') setOrb('idle'); };
+function wakeNote(){
+  const c = $('#wakechip');
+  c.hidden = false;
+  c.className = 'chip press ' + (W.problem ? 'bad' : W.on ? 'hf' : 'off');
+  c.lastElementChild.textContent = W.problem ? "Hey V: no microphone" : W.on ? 'Listening for Hey V' : 'Hey V is off';
+  c.title = W.on ? 'Switch the microphone off' : 'Switch Hey V on';
+  $('#wake').checked = W.on;
+  $('#wakenote').textContent = W.problem || "The microphone stays on while this is ticked. What it hears stays on this Mac; only your question, as text, goes to your OS.";
+  $('#earnote').textContent = W.on && !W.problem ? 'Your speech is recognised on this Mac.'
+    : "With Hey V off, speech recognition uses Chrome's built-in service, which sends your audio to Google.";
+}
+function wakeSwitch(yes){ if (!yes && S.orb === 'listening') setOrb('idle'); $('#wakenote').textContent = yes ? 'Starting…' : ''; wakeDo(yes ? 'on' : 'off'); }
+$('#wake').onchange = e => wakeSwitch(e.target.checked);
+$('#wakechip').onclick = () => wakeSwitch(!W.on);
+
 function openOpts(){
+  wakeNote();
   disarmClear();
   $('#setup').value = '';
   $('#keynote').textContent = store.key ? 'A key is saved in this browser. Paste a new one to replace it.' : 'No key yet.';

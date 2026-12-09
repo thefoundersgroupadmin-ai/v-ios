@@ -8,6 +8,10 @@ V speaks with Kokoro (voice af_heart, the phone's voice), run here by kokoro-onn
 answers one sentence as audio/wav. The model and voices live in ~/.v-mac (install: see README);
 without them /tts answers 503 and the page says the voice is unavailable. It never swaps in another voice.
 
+"Hey V" (ears.py) is off until the page switches it on; the choice is kept in ~/.v-mac/wake.json. The page
+hears about it on GET /wake (server-sent events) and steers it with POST /wake {"do": ...}. If V's window
+is closed when the wake word is heard, /Applications/V.app is opened to answer.
+
 Env: V_MAC_PORT (default 8790), V_MAC_UPSTREAM (default http://127.0.0.1:8801).
 The proxy streams responses through unbuffered, so server-sent events arrive as they are sent.
 It never logs or stores request headers or bodies: the key lives only in the page's localStorage.
@@ -16,8 +20,11 @@ import http.client
 import io
 import json
 import os
+import queue
+import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -34,6 +41,8 @@ MAX_BODY = 1 << 20
 HOME = os.path.expanduser("~/.v-mac")
 VENV_PY = os.path.join(HOME, "venv", "bin", "python")
 VOICE = "af_heart"  # the phone's voice (Sources/VApp.swift), at its default speed
+
+WAKE_FILE = os.path.join(HOME, "wake.json")
 
 _tts, _tts_err, _tts_lock = None, None, threading.Lock()
 
@@ -75,6 +84,84 @@ def speak_wav(text):
     return buf.getvalue()
 
 
+class Wake:
+    """"Hey V" for the page: the microphone, and the V windows listening for its events."""
+
+    def __init__(self):
+        self.lock, self.windows = threading.Lock(), []  # one queue per open V window, newest last
+        self.mic, self.on, self.problem, self.kept = None, False, "", []
+        self.player, self.deaf_until = None, 0.0
+
+    def state(self):
+        return {"on": self.on, "problem": self.problem}
+
+    def switch(self, on, save=True):
+        if on:
+            try:
+                if self.mic is None:
+                    from ears import Mic
+                    self.mic = Mic(self.hear)
+                self.problem = ""
+                self.mic.start()
+            except Exception as e:  # not installed, or the models are missing
+                self.mic, on = None, False
+                self.problem = "Hey V can't run here: %s: %s" % (type(e).__name__, e)
+        elif self.mic:
+            self.problem = ""
+            self.mic.stop()
+        self.on = on
+        if save:
+            with open(WAKE_FILE, "w") as f:
+                json.dump({"on": on}, f)
+        self.tell("state", self.state())
+
+    def hear(self, event, d):
+        if event == "problem":
+            self.problem = d["text"]
+            return self.tell("state", self.state())
+        if event == "wake":
+            if time.monotonic() < self.deaf_until:  # V itself is saying "hey V"
+                return False
+            self.hush()
+            subprocess.Popen(["afplay", "/System/Library/Sounds/Tink.aiff"])
+            log("wake")
+        with self.lock:
+            if self.windows:
+                self.windows[-1].put((event, d))  # one window answers: the newest
+                return
+            if event in ("wake", "heard"):
+                self.kept = [(event, d, time.monotonic())] if event == "wake" else self.kept + [(event, d, time.monotonic())]
+        if event == "wake":
+            subprocess.Popen(["open", "/Applications/V.app"], stderr=subprocess.DEVNULL)
+
+    def tell(self, event, d):
+        with self.lock:
+            for w in self.windows:
+                w.put((event, d))
+
+    def join(self):
+        w = queue.Queue()
+        with self.lock:
+            w.put(("state", self.state()))
+            for event, d, at in self.kept:
+                if time.monotonic() - at < 30:
+                    w.put((event, d))
+            self.kept = []
+            self.windows.append(w)
+        return w
+
+    def leave(self, w):
+        with self.lock:
+            self.windows.remove(w)
+
+    def hush(self):
+        if self.player and self.player.poll() is None:
+            self.player.terminate()
+
+
+wake = Wake()
+
+
 def log(msg):  # numbers only: never text, keys or headers
     sys.stderr.write("%s %s\n" % (time.strftime("%H:%M:%S"), msg))
 
@@ -85,7 +172,17 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # method, path and status only; never headers
         sys.stderr.write("%s %s\n" % (time.strftime("%H:%M:%S"), fmt % args))
 
+    def foreign(self):
+        """Another site in the browser, reaching for this server (its microphone, its voice): refused."""
+        host = self.headers.get("Host", "")
+        origin = self.headers.get("Origin")
+        return host.split(":")[0] not in ("127.0.0.1", "localhost") or (origin and origin != "http://" + host)
+
     def do_GET(self):
+        if self.foreign():
+            return self.reply(403, "text/plain", b"forbidden")
+        if self.path == "/wake":
+            return self.wake_events()
         if self.path.startswith("/api/"):
             return self.proxy()
         if self.path == "/tts":  # warm the voice; 200 when it can speak
@@ -99,6 +196,12 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404, "text/plain", b"not found")
 
     def do_POST(self):
+        if self.foreign():
+            return self.reply(403, "text/plain", b"forbidden")
+        if self.path == "/wake":
+            return self.wake_do()
+        if self.path == "/play":
+            return self.play()
         if self.path.startswith("/api/"):
             return self.proxy()
         if self.path == "/tts":
@@ -115,6 +218,60 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def wake_events(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        w = wake.join()
+        try:
+            while True:
+                try:
+                    event, d = w.get(timeout=1)
+                    out = "event: %s\ndata: %s\n\n" % (event, json.dumps(d))
+                except queue.Empty:
+                    out = ": ping\n\n"  # also how a closed window is noticed
+                self.wfile.write(out.encode())
+                self.wfile.flush()
+        except OSError:
+            pass
+        finally:
+            wake.leave(w)
+
+    def wake_do(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            do = json.loads(self.rfile.read(min(n, 1024)) or b"{}").get("do")
+        except ValueError:
+            do = None
+        if do in ("on", "off"):
+            wake.switch(do == "on")
+        elif do in ("listen", "hold", "release", "cancel"):
+            if not wake.on:
+                return self.reply(409, "application/json", b'{"error":"Hey V is off"}')
+            if do == "cancel":
+                wake.hush()
+            getattr(wake.mic.ears, do)()
+        else:
+            return self.reply(400, "application/json", b'{"error":"unknown"}')
+        self.reply(200, "application/json", json.dumps(wake.state()).encode())
+
+    def play(self):
+        """Plays the page's WAV here: Chrome keeps a window that nobody has clicked silent."""
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(min(n, 8 << 20))
+        if body[:4] != b"RIFF":
+            return self.reply(400, "application/json", b'{"error":"not a wav"}')
+        with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+            f.write(body)
+            f.flush()
+            wake.hush()
+            wake.player = subprocess.Popen(["afplay", f.name])
+            wake.player.wait()
+        self.reply(200, "application/json", b"{}")
+
     def tts(self):
         n = int(self.headers.get("Content-Length") or 0)
         try:
@@ -123,6 +280,8 @@ class Handler(BaseHTTPRequestHandler):
             text = ""
         if not text:
             return self.reply(400, "application/json", b'{"error":"no text"}')
+        if re.search(r"\bhey,? v", text, re.I):
+            wake.deaf_until = time.monotonic() + 20
         wav = speak_wav(text)
         if wav is None:
             return self.reply(503, "application/json", json.dumps({"error": "voice unavailable: %s" % _tts_err}).encode())
@@ -180,6 +339,12 @@ def running():
 def main():
     if "--serve" in sys.argv:
         threading.Thread(target=kokoro, daemon=True).start()  # load and warm the voice at launch
+        try:
+            with open(WAKE_FILE) as f:
+                if json.load(f).get("on"):
+                    threading.Thread(target=wake.switch, args=(True, False), daemon=True).start()
+        except (OSError, ValueError):
+            pass  # never switched on
         ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
         return
     if not running():

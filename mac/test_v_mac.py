@@ -103,5 +103,91 @@ class TtsTest(unittest.TestCase):
         self.assertIn(b"voice unavailable", r.read())
 
 
+class FakeMic:
+    def __init__(self):
+        self.did = []
+        self.ears = self
+    start = lambda self: self.did.append("start")
+    stop = lambda self: self.did.append("stop")
+    listen = lambda self: self.did.append("listen")
+
+
+class WakeTest(unittest.TestCase):
+    def setUp(self):
+        vmac.wake = vmac.Wake()
+        vmac.wake.mic = FakeMic()
+        vmac.WAKE_FILE = os.devnull
+        self.px = serve(vmac.Handler)
+
+    def post(self, path, body, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", self.px.server_port, timeout=5)
+        c.request("POST", path, body=body, headers=headers)
+        return c.getresponse()
+
+    def test_the_page_switches_it_on_and_hears_the_question(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.px.server_port, timeout=5)
+        c.request("GET", "/wake")
+        r = c.getresponse()
+        self.assertEqual(self.post("/wake", b'{"do":"listen"}').status, 409)  # off until switched on
+        self.assertEqual(self.post("/wake", b'{"do":"on"}').status, 200)
+        self.assertEqual(self.post("/wake", b'{"do":"listen"}').status, 200)
+        self.assertEqual(vmac.wake.mic.did, ["start", "listen"])
+        vmac.wake.hear("heard", {"text": "what's next"})
+        got = b""
+        while b"what's next" not in got:
+            got += r.read1(500)
+        self.assertIn(b'"on": true', got)
+
+    def test_another_site_cannot_reach_the_microphone(self):
+        self.assertEqual(self.post("/wake", b'{"do":"on"}', Origin="https://evil.example").status, 403)
+        self.assertEqual(self.post("/wake", b'{"do":"on"}', Host="evil.example").status, 403)
+        self.assertEqual(vmac.wake.mic.did, [])
+
+    def test_v_saying_its_own_name_does_not_wake_it(self):
+        vmac.wake.deaf_until = time.monotonic() + 5
+        self.assertIs(vmac.wake.hear("wake", {}), False)
+
+
+class EarsTest(unittest.TestCase):
+    """The real models, on macOS's own voices."""
+
+    def setUp(self):
+        try:
+            import ears
+            import numpy as np
+            self.out = []
+            self.ears = ears.Ears(lambda event, d: self.out.append((event, d.get("text"))))
+            self.np = np
+        except Exception as e:
+            self.skipTest("models not installed: %s" % e)
+
+    def say(self, text, quiet):
+        import subprocess
+        import tempfile
+        import wave
+        with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+            subprocess.run(["say", "-v", "Samantha", "-o", f.name, "--data-format=LEI16@16000", text], check=True)
+            w = wave.open(f.name)
+            x = self.np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype("float32") / 32768
+        x = self.np.concatenate([self.np.zeros(8000, "float32"), x, self.np.zeros(16000 * quiet, "float32")])
+        self.out.clear()
+        for i in range(0, len(x), 1600):
+            self.ears.feed(x[i:i + 1600])
+        return [o for o in self.out if o[0] != "level"]
+
+    def test_a_question_in_the_same_breath(self):
+        self.assertEqual(self.say("Hey V, what needs me today?", 2), [("wake", None), ("heard", "What needs me today?")])
+
+    def test_the_word_alone_then_nothing(self):
+        self.assertEqual(self.say("Hey V.", 8), [("wake", None), ("quiet", None)])
+
+    def test_other_talk_does_nothing(self):
+        self.assertEqual(self.say("Hey Siri, put the television on, and send Victor the invoice.", 2), [])
+
+    def test_a_follow_up_needs_no_wake_word(self):
+        self.ears.listen()
+        self.assertRegex(str(self.say("And tomorrow?", 2)), r"^\[\(.heard., .And tomorrow[.?].\)\]$")
+
+
 if __name__ == "__main__":
     unittest.main()
