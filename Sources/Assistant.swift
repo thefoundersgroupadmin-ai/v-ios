@@ -245,6 +245,7 @@ struct AssistantView: View {
     @StateObject private var ear = Listener()
     @AppStorage("v.handsfree") private var handsFree = false
     @Environment(\.scenePhase) private var scenePhase
+    @State private var openNote = "" // what /assistant/open gave, waiting for a tap
     @State private var state = "Hold the button and talk."
     @State private var answer = ""
     @State private var timings = ""
@@ -279,6 +280,20 @@ struct AssistantView: View {
                         }
                     }.padding(.horizontal)
                 }
+                if !openNote.isEmpty && !talking && !working {
+                    VStack(spacing: 8) { // the waiting item: spoken only on a tap, like an alert
+                        Text(openNote).font(.callout).multilineTextAlignment(.center)
+                        HStack {
+                            Button("Tap to hear") {
+                                let said = openNote
+                                openNote = ""
+                                answer = said
+                                spike.enqueue(said)
+                            }.buttonStyle(.borderedProminent)
+                            Button("Not now") { openNote = "" }.buttonStyle(.bordered)
+                        }
+                    }.padding(.horizontal)
+                }
                 ForEach(cards) { card in cardView(card) }
                 if let u = undo {
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
@@ -309,11 +324,12 @@ struct AssistantView: View {
             guard phase == .active, KeyStore.get() != nil, !AssistantAPI.base.isEmpty else { return }
             Task {
                 guard let said = await AssistantAPI.openText(), !talking, !working, !spike.speaking else { return }
+                guard handsFree else { openNote = said; return } // never talks out loud uninvited
                 if !spike.ready { await spike.load() }
                 answer = said
                 spike.enqueue(said)
                 await spike.finished()
-                if handsFree && !talking { await begin() } // then listen
+                if !talking { await begin() } // then listen
             }
         }
         .task {
