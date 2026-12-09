@@ -322,13 +322,14 @@ const Q = { items:[], playing:false, epoch:0, onEmpty:null, synth: Promise.resol
 // while one plays. Only the last clause marks the sentence as spoken.
 export function clauses(text){
   if (text.length <= 60) return [text];
-  const parts = text.match(/[^,;:—]+[,;:—]?\s*/g) || [text];
+  const parts = text.match(/.+?(?:[,;:—]\s+|$)/gs) || [text]; // a comma inside $1,200 is not a clause
   const out = [];
   for (const p of parts){ if (out.length && (out.at(-1).length < 25 || p.trim().length < 12)) out[out.length-1] += p; else out.push(p); }
   return out.map(x => x.trim()).filter(Boolean);
 }
-function speak(text){
-  const cs = clauses(text);
+// say: the sentence spelled for the voice ("five pounds" for "£5"), when the OS sends one; text is what's shown.
+function speak(text, say){
+  const cs = clauses(say || text);
   cs.forEach((c, i) => speakPart(c, i === cs.length - 1 ? text : null));
 }
 function speakPart(text, sentence){
@@ -463,13 +464,14 @@ async function ask(text){
     if (!r.ok){ const j = await r.json().catch(() => ({})); addSentence(`Server error ${r.status}: ${j.error || 'no details'}`, 'err'); return finish(turn); }
     if (!(r.headers.get('content-type') || '').includes('text/event-stream')){
       const j = await r.json();
-      for (const s of (j.text || '').match(/[^.!?]+[.!?]*\s*/g) || []) { addSentence(s.trim()); speak(s.trim()); n++; }
+      if (j.text && j.say){ addSentence(j.text); speak(j.text, j.say); n++; }
+      else for (const s of (j.text || '').match(/[^.!?]+[.!?]*\s*/g) || []) { addSentence(s.trim()); speak(s.trim()); n++; }
     } else {
       for await (const [ev, d] of sse(r)){
         if (turn !== S.turn) return;
         if (ev === 'sentence' && d.text){
           if (!first){ first = performance.now() - t0; }
-          addSentence(d.text); speak(d.text); n++;
+          addSentence(d.text); speak(d.text, d.say); n++;
         } else if (ev === 'error' && d.text) addSentence(d.text, 'err');
         else if (ev === 'confirm' && d.id) confirmCard(d);
         else if (ev === 'did' && d.id) didToast(d);

@@ -138,6 +138,15 @@ final class DidTests: XCTestCase {
     }
 }
 
+final class SayTests: XCTestCase {
+    func testTheSpokenFormIsKeptAndAnEmptyOneIsNot() {
+        func e(_ data: String) -> AnswerStream.Event? { var p = AnswerStream(); _ = p.feed("event: sentence"); return p.feed("data: " + data) }
+        XCTAssertEqual(e(#"{"text":"£5 due.","say":"Five pounds due."}"#), .sentence("£5 due.", say: "Five pounds due."))
+        XCTAssertEqual(e(#"{"text":"Ok.","say":""}"#), .sentence("Ok."))
+        XCTAssertEqual(e(#"{"text":"Ok."}"#), .sentence("Ok."))
+    }
+}
+
 final class InstantTests: XCTestCase {
     func testBothServerTimeFormats() {
         XCTAssertEqual(parseInstant("2026-12-09T10:00:00Z")?.timeIntervalSince1970, 1796810400)

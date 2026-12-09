@@ -22,7 +22,8 @@ public struct Setup: Equatable {
 /// (": ping") and unknown events are skipped, so new events never break old builds.
 public struct AnswerStream {
     public enum Event: Equatable {
-        case sentence(String)
+        /// `say` is the sentence spelled for the voice ("five pounds" for "£5"); nil: speak the text.
+        case sentence(String, say: String? = nil)
         case error(String)
         case done(String)
         case confirm(ConfirmCard)
@@ -76,7 +77,8 @@ public struct AnswerStream {
         switch event {
         case "sentence":
             guard let t = json["text"] as? String, !t.isEmpty else { return nil }
-            return .sentence(t)
+            let say = json["say"] as? String
+            return .sentence(t, say: say?.isEmpty == false ? say : nil)
         case "error":
             return .error(json["text"] as? String ?? "The assistant hit an error.")
         case "done":
