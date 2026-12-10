@@ -546,7 +546,8 @@ async function askPrivate(text){
   } catch (e) {}
   if (turn !== S.turn) return;
   if (said){
-    setPriv(false); // one turn; only once the OS has answered
+    if (/^I didn.t catch that/.test(said)){ stopAll(); said += ' Private is still on.'; } // it will be said again
+    else setPriv(false); // one turn; only once the OS has answered
     $('#q').textContent = ''; // it isn't left on the screen
     for (const t of said.match(/[^.!?]+[.!?]*\s*/g) || [said]){ addSentence(t.trim()); speak(t.trim()); } // the voice stops at 1,000 characters
     const mine = S.turn;

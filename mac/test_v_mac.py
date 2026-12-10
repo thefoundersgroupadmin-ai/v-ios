@@ -181,7 +181,10 @@ const wait = (ms = 300) => new Promise(r => setTimeout(r, ms));
 (async () => {
   await press(); await listen(); stopListening(false); await wait();
   console.log('old server', sent.join(), S.priv, /not be saved/.test(said));
-  status = 200; reply = { text:'You wrote: tired. Proud too.' }; sent = []; said = '';
+  status = 200; reply = { text:"I didn't catch that, so I've kept nothing." };
+  await listen(); stopListening(false); await wait();
+  console.log('missed', S.priv, S.orb);
+  reply = { text:'You wrote: tired. Proud too.' }; sent = []; said = '';
   await listen(); stopListening(false); await wait();
   console.log('saved', sent.join(), S.priv, said, S.orb, wakes.join());
   await press(); dead = true; mics = 0; await listen(); await wait(50);
@@ -193,6 +196,7 @@ const wait = (ms = 300) => new Promise(r => setTimeout(r, ms));
         got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
         self.assertEqual(got.stdout.splitlines(), [
             "old server /assistant/private true true",
+            "missed true idle",
             "saved /assistant/private false You wrote: tired.|Proud too. idle private,public",
             "dead 0 idle true true", "gate /assistant/private", "chrome 0"], got.stderr)
 
