@@ -548,7 +548,7 @@ async function askPrivate(text){
   if (said){
     setPriv(false); // one turn; only once the OS has answered
     $('#q').textContent = ''; // it isn't left on the screen
-    addSentence(said); speak(said);
+    for (const t of said.match(/[^.!?]+[.!?]*\s*/g) || [said]){ addSentence(t.trim()); speak(t.trim()); } // the voice stops at 1,000 characters
     const mine = S.turn;
     const after = () => { if (mine === S.turn) setOrb('idle'); }; // no listening again by itself: that turn wouldn't be private
     if (Q.playing || Q.items.length) Q.onEmpty = after; else after();

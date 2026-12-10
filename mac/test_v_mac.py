@@ -162,7 +162,7 @@ class Halt extends Error {}
 const W = { on:true }, S = { orb:'idle', turn:0 }, Q = { items:[] }, store = { key:'k', base:'/api', hf:true, local:false }, el = {}, $ = () => el;
 let screen = 'ready';
 const show = (s, t) => { shown = t || s; }, setOrb = o => { S.orb = o; }, clearAnswer = () => {}, render = () => {}, stopSpeaking = () => {}, speak = () => {}, catchUp = () => {};
-const addSentence = t => { said = t; };
+const addSentence = t => { said = said ? said + '|' + t : t; };
 const stopAll = () => { S.turn++; stopListening(true); setOrb('idle'); };
 const finish = () => setOrb('idle');
 const call = async (m, path, body) => { sent.push(path); return { ok: status === 200, status, headers: new Map([['content-type', 'application/json']]), json: async () => reply }; };
@@ -181,7 +181,7 @@ const wait = (ms = 300) => new Promise(r => setTimeout(r, ms));
 (async () => {
   await press(); await listen(); stopListening(false); await wait();
   console.log('old server', sent.join(), S.priv, /not be saved/.test(said));
-  status = 200; reply = { text:'Written in your journal.' }; sent = [];
+  status = 200; reply = { text:'You wrote: tired. Proud too.' }; sent = []; said = '';
   await listen(); stopListening(false); await wait();
   console.log('saved', sent.join(), S.priv, said, S.orb, wakes.join());
   await press(); dead = true; mics = 0; await listen(); await wait(50);
@@ -193,7 +193,7 @@ const wait = (ms = 300) => new Promise(r => setTimeout(r, ms));
         got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
         self.assertEqual(got.stdout.splitlines(), [
             "old server /assistant/private true true",
-            "saved /assistant/private false Written in your journal. idle private,public",
+            "saved /assistant/private false You wrote: tired.|Proud too. idle private,public",
             "dead 0 idle true true", "gate /assistant/private", "chrome 0"], got.stderr)
 
 
