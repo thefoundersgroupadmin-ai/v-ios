@@ -483,7 +483,7 @@ async function ask(text){
   stopSpeaking(); clearAnswer(); $('#cards').textContent = '';
   $('#q').textContent = '“' + text + '”';
   setOrb('thinking');
-  const t0 = performance.now(); let first = 0, n = 0;
+  const t0 = performance.now(); let first = 0, filler = 0, n = 0;
   Q.onEmpty = null;
   try {
     const r = await call('POST', '/assistant/ask', { text }, 'text/event-stream');
@@ -496,15 +496,17 @@ async function ask(text){
       for await (const [ev, d] of sse(r)){
         if (turn !== S.turn) return;
         if (ev === 'sentence' && d.text){
+          addSentence(d.text); speak(d.text, d.say);
+          if (d.filler){ filler = filler || performance.now() - t0; continue; } // "Let me check.": said, but not an answer
           if (!first){ first = performance.now() - t0; }
-          addSentence(d.text); speak(d.text, d.say); n++;
+          n++;
         } else if (ev === 'error' && d.text) addSentence(d.text, 'err');
         else if (ev === 'confirm' && d.id) confirmCard(d);
         else if (ev === 'did' && d.id) didToast(d);
         else if (ev === 'done'){ liveTurn = d.turnId || ''; catchUp(); }
       }
     }
-    $('#meta').textContent = n ? `First sentence ${(first/1000 || 0).toFixed(1)} s · whole answer ${((performance.now()-t0)/1000).toFixed(1)} s` : '';
+    $('#meta').textContent = n ? (filler ? `Filler ${(filler/1000).toFixed(1)} s · ` : '') + `First sentence ${(first/1000 || 0).toFixed(1)} s · whole answer ${((performance.now()-t0)/1000).toFixed(1)} s` : '';
   } catch (e) {
     if (e instanceof Halt || e.name === 'AbortError' || turn !== S.turn) { if (turn === S.turn) setOrb('idle'); return; }
     if (e instanceof TypeError) show('offline', 'This page lost its connection to V for Mac. Run v-mac again.');

@@ -61,6 +61,33 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(seen["device"], "mac")
         self.assertEqual(seen["body"], b'{"text":"hi"}')
 
+    def test_a_filler_is_timed_apart_from_the_answer(self):
+        self.assertEqual(vmac.spoken(b'event: sentence\ndata: {"text":"Let me check.","filler":"true"}'), "filler")
+        self.assertEqual(vmac.spoken(b'event: sentence\ndata: {"text":"Let me check.","filler":true}'), "filler")
+        self.assertEqual(vmac.spoken(b'event: sentence\ndata: {"text":"Two calls."}'), "sentence")  # an older server
+        self.assertEqual(vmac.spoken(b'event: sentence\ndata: oops'), "sentence")
+        self.assertIsNone(vmac.spoken(b'event: done\ndata: {}'))
+
+        class Slow(Upstream):
+            def do_POST(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for part in (b'event: sentence\ndata: {"text":"Let me check.","fil', b'ler":"true"}\n\n',
+                             b'event: sentence\ndata: {"text":"Two calls."}\n\n'):
+                    self.wfile.write(part)
+                    self.wfile.flush()
+                    time.sleep(0.3)
+        lines = []
+        with mock.patch.object(vmac, "UPSTREAM", vmac.urllib.parse.urlsplit("http://127.0.0.1:%d" % serve(Slow).server_port)), \
+                mock.patch.object(vmac, "log", lines.append):
+            c = http.client.HTTPConnection("127.0.0.1", serve(vmac.Handler).server_port, timeout=5)
+            c.request("POST", "/api/x/assistant/ask", body=b"{}")
+            self.assertIn(b"Let me check.", c.getresponse().read())  # still passed on, to be said
+        ms = [int(l.rpartition("=")[2]) for l in lines]
+        self.assertEqual([l.rpartition("=")[0] for l in lines], ["ask filler_ms", "ask first_sentence_ms"])
+        self.assertGreater(ms[1], ms[0] + 150)
+
     def test_unreachable_server_is_a_502_with_a_reason(self):
         vmac.UPSTREAM = vmac.urllib.parse.urlsplit("http://127.0.0.1:9")
         px = serve(vmac.Handler)

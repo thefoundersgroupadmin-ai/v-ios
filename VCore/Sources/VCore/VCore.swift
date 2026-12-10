@@ -23,7 +23,7 @@ public struct Setup: Equatable {
 public struct AnswerStream {
     public enum Event: Equatable {
         /// `say` is the sentence spelled for the voice ("five pounds" for "£5"); nil: speak the text.
-        case sentence(String, say: String? = nil)
+        case sentence(String, say: String? = nil, filler: Bool = false) // filler: "Let me check.", not an answer yet
         case error(String)
         case done(String)
         case confirm(ConfirmCard)
@@ -78,7 +78,8 @@ public struct AnswerStream {
         case "sentence":
             guard let t = json["text"] as? String, !t.isEmpty else { return nil }
             let say = json["say"] as? String
-            return .sentence(t, say: say?.isEmpty == false ? say : nil)
+            return .sentence(t, say: say?.isEmpty == false ? say : nil,
+                             filler: json["filler"] as? Bool ?? (json["filler"] as? String == "true"))
         case "error":
             return .error(json["text"] as? String ?? "The assistant hit an error.")
         case "done":

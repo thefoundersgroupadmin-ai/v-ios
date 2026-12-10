@@ -213,6 +213,17 @@ def log(msg):  # numbers only: never text, keys or headers
     sys.stderr.write("%s %s\n" % (time.strftime("%H:%M:%S"), msg))
 
 
+def spoken(frame):
+    """What a server-sent event says: "sentence", "filler" ("Let me check.", not yet an answer), or None."""
+    if b"event: sentence" not in frame:
+        return None
+    try:
+        d = json.loads(re.search(rb"^data:(.*)", frame, re.M).group(1))
+        return "filler" if d.get("filler") in (True, "true") else "sentence"
+    except (AttributeError, ValueError):
+        return "sentence"
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "v-mac"
 
@@ -378,14 +389,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()  # no Content-Length: the body ends when the connection closes
             self.close_connection = True
-            t0, first = time.monotonic(), None
+            t0, first, frames, told = time.monotonic(), None, b"", False
             while True:
                 chunk = r.read1(8192)
                 if not chunk:
                     break
-                if first is None and b"event: sentence" in chunk:
-                    first = time.monotonic() - t0
-                    log("ask first_sentence_ms=%d" % (first * 1000 + self.waited))
+                if first is None:  # an event can arrive in pieces
+                    *whole, frames = (frames + chunk).split(b"\n\n")
+                    for kind in filter(None, map(spoken, whole)):
+                        ms = (time.monotonic() - t0) * 1000 + self.waited
+                        if kind == "sentence":
+                            first = ms
+                            log("ask first_sentence_ms=%d" % ms)
+                            break
+                        if not told:
+                            told = True
+                            log("ask filler_ms=%d" % ms)
                 self.wfile.write(chunk)
                 self.wfile.flush()
         except (OSError, http.client.HTTPException):

@@ -138,7 +138,7 @@ enum AssistantAPI {
 
     // Asks and hands each sentence to onSentence as it arrives. Cancelling the task closes the
     // connection, which cancels the answer on the server (barge-in).
-    static func stream(_ text: String, phone: [String: Any]? = nil, onSentence: @escaping @MainActor (_ text: String, _ say: String) -> Void,
+    static func stream(_ text: String, phone: [String: Any]? = nil, onSentence: @escaping @MainActor (_ text: String, _ say: String, _ filler: Bool) -> Void,
                        onCard: @escaping @MainActor (ConfirmCard) -> Void = { _ in },
                        onDid: @escaping @MainActor (String, Date) -> Void = { _, _ in },
                        onDone: @escaping @MainActor (String) -> Void = { _ in }) async throws {
@@ -160,13 +160,13 @@ enum AssistantAPI {
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             guard let said = json["text"] as? String, !said.isEmpty else { throw AssistantError(message: "The server answered with nothing.") }
             let say = json["say"] as? String ?? ""
-            await onSentence(said, say.isEmpty ? said : say) // an older server: one whole answer
+            await onSentence(said, say.isEmpty ? said : say, false) // an older server: one whole answer
             return
         }
         var parser = AnswerStream()
         for try await byte in bytes { // byte by byte, so the limits hold before anything is buffered
             switch parser.push(byte) {
-            case .sentence(let t, let say): await onSentence(t, say ?? t)
+            case .sentence(let t, let say, let filler): await onSentence(t, say ?? t, filler)
             case .error(let t): throw AssistantError(message: t)
             case .confirm(let c): await onCard(c) // shown only; it runs on a tap, never from the stream
             case .did(let id, let until): await onDid(id, until) // already said as a sentence: just offer Undo
@@ -781,8 +781,8 @@ struct AssistantView: View {
             var answered = false
             do {
                 let phone = await PhoneFacts.gather(for: text)
-                try await AssistantAPI.stream(text, phone: phone) { sentence, say in
-                    if first == nil { first = ContinuousClock.now - released }
+                try await AssistantAPI.stream(text, phone: phone) { sentence, say, filler in
+                    if first == nil, !filler { first = ContinuousClock.now - released }
                     answer += (answer.isEmpty ? "" : " ") + sentence
                     spike.enqueue(say)
                 } onCard: { card in

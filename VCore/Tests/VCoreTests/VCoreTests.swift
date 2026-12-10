@@ -177,6 +177,7 @@ final class SayTests: XCTestCase {
         XCTAssertEqual(e(#"{"text":"£5 due.","say":"Five pounds due."}"#), .sentence("£5 due.", say: "Five pounds due."))
         XCTAssertEqual(e(#"{"text":"Ok.","say":""}"#), .sentence("Ok."))
         XCTAssertEqual(e(#"{"text":"Ok."}"#), .sentence("Ok."))
+        XCTAssertEqual(e(#"{"text":"Let me check.","filler":"true"}"#), .sentence("Let me check.", filler: true))
     }
 }
 
