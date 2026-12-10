@@ -824,6 +824,32 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { if (e.code === 'Space' && held){ e.preventDefault(); up(); } });
 
+/* ---------- reminders ---------- */
+// A reminder that's due is said once, by the first window to ask for it, and never over anyone: not while
+// he talks, V talks, or a call is going on. The microphone stays shut after it, hands-free or not.
+const R = { ids: [], say: '', asking: false };
+async function remind(){
+  if (R.asking || !store.key || screen !== 'ready') return;
+  R.asking = true;
+  try {
+    const os = (path, method) => fetch(store.base + '/assistant/reminders' + path, { method, headers: { Authorization: 'Bearer ' + store.key } });
+    const got = await os('', 'GET');
+    if (!got.ok) return; // 404: a server without it yet
+    const j = await got.json(), free = () => !j.busy && S.orb === 'idle' && !held;
+    for (const id of j.due) if (!R.ids.includes(id)) R.ids.push(id);
+    if (R.ids.length && !R.say && free()){
+      const r = await os('/' + R.ids[0] + '/said', 'POST');
+      if (r.status < 500) R.ids.shift(); // 409: said elsewhere, done or put off
+      if (r.ok) R.say = (await r.json()).say;
+    }
+    if (!R.say || !free()) return; // he has just started talking: it waits
+    clearAnswer(); $('#q').textContent = '';
+    addSentence(R.say); setOrb('thinking'); speak(R.say); R.say = '';
+    Q.onEmpty = () => setOrb('idle');
+  } catch {} finally { R.asking = false; }
+}
+setInterval(remind, 15000);
+
 /* ---------- options ---------- */
 const es = new EventSource('/wake');
 const on = (ev, f) => es.addEventListener(ev, e => f(JSON.parse(e.data)));

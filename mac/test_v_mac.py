@@ -240,7 +240,7 @@ const go = async (name, f) => { log = []; next = f; await ask('hi'); console.log
     def test_a_hold_never_leaves_the_microphone_open(self):
         page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
         start = page.index("/* ---------- controls: hold")
-        code = page[start:page.index("/* ---------- options")].replace("MAX_HOLD = 60000", "MAX_HOLD = 300")
+        code = page[start:page.index("/* ---------- reminders")].replace("MAX_HOLD = 60000", "MAX_HOLD = 300")
         js = """
 let quiet = 0, mic = 0, log = [];
 const S = { orb:'idle', turn:1 }, store = {}, hears = () => false, wakeDo = () => {};
@@ -319,6 +319,41 @@ const wait = () => new Promise(r => setTimeout(r, 30));
         got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
         self.assertEqual(got.stdout.splitlines(), ["hush", "hush,mic"], got.stderr)
 
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_a_reminder_is_said_once_and_over_nobody(self):
+        page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
+        start = page.index("/* ---------- reminders")
+        js = """
+let log = [], held = null, screen = 'ready', due = [], busy = false, status = 200, claim = 200, during = () => {};
+const S = { orb:'idle' }, store = { key:'k', base:'' }, Q = {}, $ = () => ({}), setInterval = () => {};
+const clearAnswer = () => {}, addSentence = () => {}, setOrb = o => { S.orb = o; }, speak = t => log.push(t);
+globalThis.fetch = async (u, o) => {
+  if (o.method === 'GET') return { ok:status === 200, status, json: async () => ({ due, busy }) };
+  log.push('took'); during();
+  return { ok:claim === 200, status:claim, json: async () => ({ say:'Reminder: ring Sam.' }) };
+};
+%s
+const go = async name => { await remind(); console.log(name, log.join(), S.orb); log = []; };
+(async () => {
+  await go('none'); due = [7];
+  S.orb = 'listening'; await go('he talks'); S.orb = 'speaking'; await go('V talks'); S.orb = 'idle';
+  held = 'hold'; await go('Space held'); held = null;
+  busy = true; await go('on a call'); busy = false;
+  screen = 'offline'; await go('offline'); screen = 'ready';
+  due = []; await go('waited long'); Q.onEmpty(); await go('after');
+  due = [7]; during = () => { S.orb = 'listening'; }; await go('he starts'); during = () => {}; due = [];
+  await go('still talking'); S.orb = 'idle'; await go('then'); Q.onEmpty();
+  R.ids = [7]; claim = 409; await go('gone'); claim = 200; await go('once');
+  status = 404; due = [8]; await go('old server');
+})();
+""" % page[start:page.index("/* ---------- options")]
+        got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(got.stdout.splitlines(), [
+            "none  idle", "he talks  listening", "V talks  speaking", "Space held  idle", "on a call  idle", "offline  idle",
+            "waited long took,Reminder: ring Sam. thinking", "after  idle", "he starts took listening",
+            "still talking  listening", "then Reminder: ring Sam. thinking",
+            "gone took idle", "once  idle", "old server  idle"], got.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_words_cut_short_wait_for_a_press(self):
