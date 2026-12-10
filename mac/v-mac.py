@@ -16,6 +16,7 @@ Env: V_MAC_PORT (default 8790), V_MAC_UPSTREAM (default http://127.0.0.1:8801).
 The proxy streams responses through unbuffered, so server-sent events arrive as they are sent.
 It never logs or stores request headers or bodies: the key lives only in the page's localStorage.
 """
+import glob
 import http.client
 import io
 import json
@@ -162,6 +163,14 @@ class Wake:
 wake = Wake()
 
 
+CLIP = "v-mac-clip-"
+
+
+def clear_clips():  # a V stopped in mid-sentence leaves the clip it was playing behind
+    for f in glob.glob(os.path.join(tempfile.gettempdir(), CLIP + "*.wav")):
+        os.unlink(f)
+
+
 def log(msg):  # numbers only: never text, keys or headers
     sys.stderr.write("%s %s\n" % (time.strftime("%H:%M:%S"), msg))
 
@@ -264,7 +273,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(min(n, 8 << 20))
         if body[:4] != b"RIFF":
             return self.reply(400, "application/json", b'{"error":"not a wav"}')
-        with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+        with tempfile.NamedTemporaryFile(prefix=CLIP, suffix=".wav") as f:
             f.write(body)
             f.flush()
             wake.hush()
@@ -345,7 +354,9 @@ def main():
                     threading.Thread(target=wake.switch, args=(True, False), daemon=True).start()
         except (OSError, ValueError):
             pass  # never switched on
-        ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+        clear_clips()
+        server.serve_forever()
         return
     if not running():
         log = open(os.path.expanduser("~/Library/Logs/v-mac.log"), "ab")

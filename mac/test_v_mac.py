@@ -4,9 +4,11 @@ import importlib.util
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 spec = importlib.util.spec_from_file_location("vmac", os.path.join(os.path.dirname(__file__), "v-mac.py"))
@@ -106,6 +108,32 @@ console.log(out.length);
 """ % code
         got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
         self.assertEqual(got.stdout.strip(), "3", got.stderr)
+
+
+class ClipTest(unittest.TestCase):
+    def test_a_clip_left_by_a_v_that_was_stopped_goes_at_the_next_start(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(tempfile, "tempdir", d):
+            kept = os.path.join(d, "another-app.wav")
+            open(kept, "w").close()
+            playing = []
+
+            class Afplay:
+                def __init__(self, args):
+                    playing.append(args[1])
+                    shutil.copy(args[1], args[1].replace(vmac.CLIP, vmac.CLIP + "left-"))  # as if V died here
+
+                def wait(self):
+                    pass
+
+            px = serve(vmac.Handler)
+            with mock.patch.object(vmac.subprocess, "Popen", Afplay):
+                c = http.client.HTTPConnection("127.0.0.1", px.server_port, timeout=5)
+                c.request("POST", "/play", b"RIFF spoken words")
+                self.assertEqual(c.getresponse().status, 200)
+            self.assertTrue(os.path.basename(playing[0]).startswith(vmac.CLIP))
+            self.assertEqual(len(os.listdir(d)), 2)  # the one that was playing goes by itself
+            vmac.clear_clips()
+            self.assertEqual(os.listdir(d), ["another-app.wav"])
 
 
 class TtsTest(unittest.TestCase):

@@ -522,6 +522,9 @@ struct AssistantView: View {
                 .onLongPressGesture(minimumDuration: 0.8) { showOptions = true }
                 .accessibilityLabel("Options").accessibilityAddTraits(.isButton)
         }
+        .overlay { // iOS saves a picture of the screen for the app switcher: what was said isn't in it
+            if scenePhase != .active { Color(uiColor: .systemBackground).ignoresSafeArea() }
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             // On open (from the background, not a pulled-down notification centre), V offers the held
             // top item (item 191). The server hands it out once, so nothing is fetched mid-turn.
