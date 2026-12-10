@@ -93,6 +93,21 @@ const audio = () => {}, clearAnswer = audio, addSentence = t => out.push(t), spe
         self.assertEqual(got.stdout.strip(), '["Siobhan rang.","Siobhan rang.","Siobhan rang.","Shivawn rang."]', got.stderr)
 
 
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_only_the_first_sentence_is_voiced_in_pieces(self):
+        page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
+        code = page[page.index("export function clauses"):page.index("function speakPart")].replace("export ", "")
+        js = """
+const Q = {}, out = [], speakPart = t => { out.push(t); Q.playing = true; };
+%s
+speak("You have three calls this morning, and the first one is at nine.");
+speak("The second one is at eleven, so there is time for the proposal before it.");
+console.log(out.length);
+""" % code
+        got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(got.stdout.strip(), "3", got.stderr)
+
+
 class TtsTest(unittest.TestCase):
     def test_tts_speaks_a_sentence_as_wav_with_the_heart_voice(self):
         class Fake:

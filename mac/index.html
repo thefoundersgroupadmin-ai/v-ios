@@ -335,7 +335,7 @@ export function clauses(text){
 }
 // say: the sentence spelled for the voice ("five pounds" for "£5"), when the OS sends one; text is what's shown.
 function speak(text, say){
-  const cs = clauses(say || text);
+  const cs = Q.playing ? [say || text] : clauses(say || text); // a pause mid-sentence sounds choppy: only worth it while nothing plays
   cs.forEach((c, i) => speakPart(c, i === cs.length - 1 ? text : null));
 }
 function speakPart(text, sentence){
@@ -583,8 +583,11 @@ function closeMic(){ if (S.mic){ S.mic.st.getTracks().forEach(t => t.stop()); S.
 const hears = () => W.on && !W.problem;
 let wakeQ = Promise.resolve(); // in order: a quick release must not overtake its hold
 const wakeDo = what => wakeQ = wakeQ.then(() => fetch('/wake', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ do: what }) })).catch(() => {});
+// The OS starts getting ready for a question while it's still being said. An OS without this says 404.
+const prewarm = () => fetch(store.base + '/assistant/prewarm', { method: 'POST', headers: { Authorization: 'Bearer ' + store.key } }).catch(() => {});
 async function listen(how = 'listen'){
   if (!store.key){ show('setup'); return; }
+  prewarm();
   if (hears()){
     if (S.orb === 'listening') return;
     stopAll(); setOrb('listening');
@@ -658,6 +661,7 @@ const on = (ev, f) => es.addEventListener(ev, e => f(JSON.parse(e.data)));
 on('state', d => { W.on = d.on; W.problem = d.problem; wakeNote(); render(); });
 on('wake', () => {
   if (!store.key || !store.base){ show('setup'); wakeDo('cancel'); return; }
+  prewarm();
   S.turn++; S.abort && S.abort.abort(); stopSpeaking(); // "Hey V" while V talks stops it
   clearAnswer(); $('#q').textContent = ''; setOrb('listening');
 });
