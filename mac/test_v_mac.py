@@ -144,7 +144,7 @@ console.log(out.length);
         code = page[start:page.index("for (const el of", start)]
         js = """
 let quiet = 0, wake = false, log = [];
-const S = { orb:'speaking', turn:1 }, store = {}, hears = () => wake, wakeDo = w => log.push(w);
+const addEventListener = () => {}; const S = { orb:'speaking', turn:1 }, store = {}, hears = () => wake, wakeDo = w => log.push(w);
 const stopAll = () => { S.turn++; S.orb = 'idle'; log.push('stop'); };
 const listen = how => { S.orb = 'listening'; log.push('listen'); }, stopListening = () => { S.orb = 'idle'; log.push('send'); };
 %s
@@ -202,6 +202,7 @@ let log = [], screen = 'ready', next, liveTurn = '';
 const K = { state:'failed' }, Q = { playing:false, items:[] }, S = { turn:0 }, store = { key:'k', base:'b' };
 const document = { createElement: () => ({}) }, drawHistory = () => {}, setOrb = o => { S.orb = o; }, speak = t => log.push('says ' + t);
 const show = s => { screen = s; }, finish = () => log.push('end'), catchUp = () => {}, performance = { now: () => 0 };
+const confirmCard = () => log.push('card');
 class Halt extends Error {}
 const call = async () => next();
 async function* sse(r){ yield* r.events; }
@@ -217,6 +218,7 @@ const go = async (name, f) => { log = []; next = f; await ask('hi'); console.log
   await go('broken', refuse(500));
   await go('error', answer(['error', { text:'My brain is down.' }], ['done', {}]));
   await go('empty', answer(['sentence', { text:'Let me check.', filler:'true' }], ['done', {}]));
+  await go('card', answer(['confirm', { id:'1' }], ['done', {}]));
   await go('away', () => { screen = 'offline'; throw new Halt(); });
   await go('key', () => { screen = 'key'; throw new Halt(); });
   await go('stopped', () => { S.turn++; return refuse(500)(); });
@@ -230,7 +232,89 @@ const go = async (name, f) => { log = []; next = f; await ask('hi'); console.log
             "broken: shows Server error 500: boom / says Sorry, that didn't work. Try again in a minute. / end",
             "error: shows My brain is down. / says My brain is down. / end",
             "empty: shows Let me check. / says Let me check. / shows Sorry, I didn't get an answer. Try again. / says Sorry, I didn't get an answer. Try again. / end",
+            "card: card / end",
             "away: says I can't reach your OS. / end", "key: says Your OS refused my key. / end", "stopped: ", "abort: "], got.stderr)
+
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_a_hold_never_leaves_the_microphone_open(self):
+        page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
+        start = page.index("/* ---------- controls: hold")
+        code = page[start:page.index("/* ---------- options")].replace("MAX_HOLD = 60000", "MAX_HOLD = 300")
+        js = """
+let quiet = 0, mic = 0, log = [];
+const S = { orb:'idle', turn:1 }, store = {}, hears = () => false, wakeDo = () => {};
+const el = () => ({ on:{}, addEventListener(e, f){ this.on[e] = f; }, setPointerCapture(){} }), els = { '#talk':el(), '#orbbtn':el(), '#opts':{} }, $ = s => els[s];
+const win = {}, addEventListener = (e, f) => { win[e] = f; };
+const stopAll = () => { S.turn++; S.orb = 'idle'; };
+const listen = () => { S.orb = 'listening'; mic++; }, stopListening = () => { S.orb = 'idle'; mic--; log.push('sent'); };
+%s
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const space = { code:'Space', preventDefault(){}, target:{ closest: () => null } }, ptr = { preventDefault(){}, pointerId:1 };
+const say = name => { console.log(name, mic, log.join()); log = []; };
+(async () => {
+  win.keydown(space); win.keyup(space); say('let go');
+  win.keydown(space); win.blur(); say('app switched'); win.keyup(space); say('late key-up');
+  els['#talk'].on.pointerdown(ptr); win.blur(); els['#talk'].on.pointerup(); say('mouse');
+  win.keydown(space); await wait(450); say('too long');
+  S.orb = 'speaking'; win.keydown(space); win.blur(); await wait(250); say('blur before it opens');
+  win.keydown(space); els['#talk'].on.pointerdown(ptr); win.keyup(space); els['#talk'].on.pointerup(); say('both');
+  win.blur(); say('nothing held');
+})();
+""" % code
+        got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(got.stdout.splitlines(), [
+            "let go 0 sent", "app switched 0 sent", "late key-up 0 ", "mouse 0 sent", "too long 0 sent",
+            "blur before it opens 0 ", "both 0 sent", "nothing held 0 "], got.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_a_stopped_clip_is_not_played_by_either_player(self):
+        page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
+        code = page[page.index("async function playBuffer"):page.index("\n}", page.index("async function playBuffer")) + 2]
+        stop = page[page.index("function stopSpeaking"):]
+        js = """
+let log = [], slow = true, done;
+const K = {}, Q = { epoch:0, items:[] }, S = { outNode:{} }, wakeDo = w => log.push(w);
+const ctx = { state:'suspended', resume: () => slow ? new Promise(() => {}) : Promise.resolve() };
+const audio = () => Object.assign(ctx, { createBufferSource: () => ({ connect(){}, stop(){}, start(){ log.push('chrome'); } }) });
+globalThis.fetch = u => { log.push(u); return new Promise(r => { done = r; }); };
+%s
+%s
+const wait = ms => new Promise(r => setTimeout(r, ms)), say = name => { console.log(name, log.join()); log = []; };
+(async () => {
+  playBuffer({}, Q.epoch); stopSpeaking(); await wait(450); say('stopped while waiting');
+  playBuffer({}, Q.epoch); await wait(450); stopSpeaking(); say('stopped while v-mac plays');
+  done({}); await wait(10); stopSpeaking(); say('finished');
+  ctx.state = 'running'; playBuffer({}, Q.epoch); say('clicked');
+})();
+""" % (code, stop[:stop.index("\n}") + 2])
+        got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(got.stdout.splitlines(), [
+            "stopped while waiting ", "stopped while v-mac plays /play,hush", "finished ", "clicked chrome"], got.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_the_microphone_waits_for_the_voice_to_stop(self):
+        page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
+        code = page[page.index("let rec = null"):page.index("/* ---------- controls: hold")]
+        js = """
+let log = [], hushed, screen = 'ready';
+class SR { start(){} abort(){} stop(){} }
+const window = { SpeechRecognition: SR };
+const W = {}, S = { orb:'idle', turn:0 }, store = { key:'k', base:'' }, el = {}, $ = () => el;
+const show = () => {}, setOrb = o => { S.orb = o; }, clearAnswer = () => {}, ask = () => {};
+const stopAll = () => { S.turn++; wakeDo('hush'); setOrb('idle'); };
+const node = () => ({ connect(){} }), audio = () => ({ createAnalyser: node, createMediaStreamSource: node });
+Object.defineProperty(globalThis, 'navigator', { value: { language:'en', mediaDevices: { getUserMedia: async () => { log.push('mic'); return { getTracks: () => [] }; } } } });
+globalThis.fetch = (u, o) => u === '/wake' ? new Promise(r => { log.push(JSON.parse(o.body).do); hushed = r; }) : Promise.resolve({});
+%s
+const wait = () => new Promise(r => setTimeout(r, 30));
+(async () => {
+  listen(); await wait(); console.log(log.join());
+  hushed({}); await wait(); console.log(log.join());
+})();
+""" % code
+        got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(got.stdout.splitlines(), ["hush", "hush,mic"], got.stderr)
 
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
@@ -425,6 +509,43 @@ class WakeTest(unittest.TestCase):
         c = http.client.HTTPConnection("127.0.0.1", self.px.server_port, timeout=5)
         c.request("POST", path, body=body, headers=headers)
         return c.getresponse()
+
+    def test_v_can_be_hushed_with_hey_v_off(self):
+        started, stopped = threading.Event(), threading.Event()
+
+        class Afplay:
+            def __init__(self, args):
+                started.set()
+
+            def wait(self):
+                stopped.wait(5)
+
+            def poll(self):
+                return 0 if stopped.is_set() else None
+
+            def terminate(self):
+                stopped.set()
+
+        self.assertFalse(vmac.wake.on)
+        with mock.patch.object(vmac.subprocess, "Popen", Afplay):
+            t = threading.Thread(target=lambda: self.post("/play", b"RIFF spoken words").read())
+            t.start()
+            self.assertTrue(started.wait(5))
+            self.assertEqual(self.post("/wake", b'{"do":"hush"}').status, 200)
+            t.join(3)
+            self.assertTrue(stopped.is_set() and not t.is_alive())
+            started.clear()
+            stopped.clear()
+            with mock.patch.object(vmac.wake, "hushed", float("inf")):  # hushed while the clip was on its way
+                self.assertEqual(self.post("/play", b"RIFF spoken words").status, 200)
+            self.assertFalse(started.is_set())
+
+    def test_v_stops_before_hey_vs_ears_open(self):
+        vmac.wake.on, vmac.wake.mic = True, mock.Mock()
+        for do, want in (("hold", True), ("listen", True), ("cancel", True), ("release", False)):
+            with mock.patch.object(vmac.wake, "hush") as hush:
+                self.assertEqual(self.post("/wake", b'{"do":"%s"}' % do.encode()).status, 200)
+                self.assertEqual(hush.called, want, do)
 
     def test_the_page_switches_it_on_and_hears_the_question(self):
         c = http.client.HTTPConnection("127.0.0.1", self.px.server_port, timeout=5)

@@ -368,17 +368,20 @@ async function play(){
     const it = Q.items.shift();
     const b = await it.wav;
     if (ep !== Q.epoch) break;
-    if (b){ setOrb('speaking'); await playBuffer(b); }
+    if (b){ setOrb('speaking'); await playBuffer(b, ep); }
     if (it.text) markSpoken(it.text);
   }
   if (ep !== Q.epoch) return; // stopped: a newer answer may be playing by now
   Q.playing = false;
   if (Q.onEmpty) Q.onEmpty();
 }
-async function playBuffer(b){
+async function playBuffer(b, ep){
   if (audio().state !== 'running') await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 400))]);
+  if (ep !== Q.epoch) return; // stopped while waiting
   if (ctx.state !== 'running'){ // nobody has clicked in this window yet, so Chrome keeps it silent
+    Q.mac = (Q.mac || 0) + 1;
     await fetch('/play', { method:'POST', body: b.wav }).catch(() => {});
+    Q.mac--;
     return;
   }
   const src = audio().createBufferSource(); src.buffer = b; src.connect(S.outNode.an);
@@ -389,6 +392,7 @@ function stopSpeaking(){
   if (K.state === 'failed') K.state = 'loading'; // one failure isn't for good: the next answer tries again
   Q.epoch++; Q.playing = false; Q.items = []; Q.synth = Promise.resolve(); Q.onEmpty = null;
   try { Q.src && Q.src.stop(); } catch {}
+  if (Q.mac) wakeDo('hush'); // v-mac is the one playing it
   S.out = null;
 }
 
@@ -487,7 +491,7 @@ async function ask(text){
   stopSpeaking(); clearAnswer(); $('#cards').textContent = '';
   $('#q').textContent = '“' + text + '”';
   setOrb('thinking');
-  const t0 = performance.now(); let first = 0, filler = 0, n = 0, failed = false;
+  const t0 = performance.now(); let first = 0, filler = 0, n = 0, told = false;
   Q.onEmpty = null;
   try {
     const r = await call('POST', '/assistant/ask', { text }, 'text/event-stream');
@@ -505,14 +509,14 @@ async function ask(text){
           if (d.filler){ filler = filler || performance.now() - t0; continue; } // "Let me check.": said, but not an answer
           if (!first){ first = performance.now() - t0; }
           n++;
-        } else if (ev === 'error' && d.text){ sayProblem(d.text); failed = true; }
-        else if (ev === 'confirm' && d.id) confirmCard(d);
-        else if (ev === 'did' && d.id) didToast(d);
+        } else if (ev === 'error' && d.text){ sayProblem(d.text); told = true; }
+        else if (ev === 'confirm' && d.id){ confirmCard(d); told = true; }
+        else if (ev === 'did' && d.id){ didToast(d); told = true; }
         else if (ev === 'done'){ liveTurn = d.turnId || ''; catchUp(); }
       }
     }
     if (turn !== S.turn) return;
-    if (!n && !failed) sayProblem("Sorry, I didn't get an answer. Try again.");
+    if (!n && !told) sayProblem("Sorry, I didn't get an answer. Try again.");
     $('#meta').textContent = n ? (filler ? `Filler ${(filler/1000).toFixed(1)} s · ` : '') + `First sentence ${(first/1000 || 0).toFixed(1)} s · whole answer ${((performance.now()-t0)/1000).toFixed(1)} s` : '';
   } catch (e) {
     if (e.name === 'AbortError' || turn !== S.turn) { if (turn === S.turn) setOrb('idle'); return; }
@@ -712,6 +716,7 @@ async function listen(how = 'listen'){
   if (screen === 'mic') show('ready');
   setOrb('listening');
   const turn = S.turn;
+  await wakeQ; // V's voice has stopped
   if (priv && !await canHear()){ if (turn === S.turn) setOrb('idle'); return; }
   if (turn !== S.turn || S.orb !== 'listening') return;
   if (!await openMic()){ setOrb('idle'); return; }
@@ -777,19 +782,24 @@ function press(){ quiet = 0;
   listen(); return 'hold';
 }
 function release(how){ clearTimeout(holding); if (how === 'hold' && S.orb === 'listening') stopListening(false); }
+// One hold at a time. It ends when let go, when another app or window comes to the front (the letting go
+// would never arrive, and the microphone would stay open), or after a minute.
+const MAX_HOLD = 60000;
+let held = null, longest = 0;
+function down(){ if (held) return; held = press(); longest = setTimeout(up, MAX_HOLD); }
+function up(){ clearTimeout(longest); const how = held; held = null; release(how); }
+addEventListener('blur', up);
 for (const el of [$('#talk'), $('#orbbtn')]){
-  let how = null;
-  el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); how = press(); });
-  el.addEventListener('pointerup', () => { release(how); how = null; });
-  el.addEventListener('pointercancel', () => { release(how); how = null; });
+  el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); down(); });
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
   el.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
 }
-let spaceHow = null;
 addEventListener('keydown', e => {
   if (e.code !== 'Space' || e.repeat || $('#opts').open || e.target.closest('input,select,textarea')) return;
-  e.preventDefault(); spaceHow = press();
+  e.preventDefault(); down();
 });
-addEventListener('keyup', e => { if (e.code === 'Space' && spaceHow){ e.preventDefault(); release(spaceHow); spaceHow = null; } });
+addEventListener('keyup', e => { if (e.code === 'Space' && held){ e.preventDefault(); up(); } });
 
 /* ---------- options ---------- */
 const es = new EventSource('/wake');

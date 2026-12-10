@@ -91,7 +91,7 @@ class Wake:
     def __init__(self):
         self.lock, self.windows = threading.Lock(), []  # one queue per open V window, newest last
         self.mic, self.on, self.problem, self.kept = None, False, "", []
-        self.player, self.deaf_until = None, 0.0
+        self.player, self.deaf_until, self.hushed, self.playing = None, 0.0, 0.0, threading.RLock()
         self.private_until = 0.0  # the page's Private button is on: "Hey V" answers nobody
 
     def state(self):
@@ -159,8 +159,10 @@ class Wake:
             self.windows.remove(w)
 
     def hush(self):
-        if self.player and self.player.poll() is None:
-            self.player.terminate()
+        with self.playing:
+            self.hushed = time.monotonic()  # a clip already on its way here isn't played either
+            if self.player and self.player.poll() is None:
+                self.player.terminate()
 
 
 wake = Wake()
@@ -314,11 +316,13 @@ class Handler(BaseHTTPRequestHandler):
             wake.private_until = time.monotonic() + 150 if do == "private" else 0.0
             if do == "private" and wake.on:
                 wake.mic.ears.cancel()
+        elif do == "hush":  # whether or not "Hey V" is on
+            wake.hush()
         elif do in ("listen", "hold", "release", "cancel"):
             if not wake.on:
                 return self.reply(409, "application/json", b'{"error":"Hey V is off"}')
-            if do == "cancel":
-                wake.hush()
+            if do != "release":
+                wake.hush()  # V stops before its ears open
             getattr(wake.mic.ears, do)()
         else:
             return self.reply(400, "application/json", b'{"error":"unknown"}')
@@ -337,6 +341,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def play(self):
         """Plays the page's WAV here: Chrome keeps a window that nobody has clicked silent."""
+        came = time.monotonic()
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(min(n, 8 << 20))
         if body[:4] != b"RIFF":
@@ -344,9 +349,12 @@ class Handler(BaseHTTPRequestHandler):
         with tempfile.NamedTemporaryFile(prefix=CLIP, suffix=".wav") as f:
             f.write(body)
             f.flush()
-            wake.hush()
-            wake.player = subprocess.Popen(["afplay", f.name])
-            wake.player.wait()
+            with wake.playing:
+                if wake.hushed > came:
+                    return self.reply(200, "application/json", b"{}")
+                wake.hush()
+                p = wake.player = subprocess.Popen(["afplay", f.name])
+            p.wait()
         self.reply(200, "application/json", b"{}")
 
     def tts(self):
