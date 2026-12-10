@@ -165,6 +165,11 @@ dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
       <h3>V can't hear you</h3>
       <p id="p-mic-t">Chrome blocked the microphone. Click the icon at the left of the address bar, allow the microphone, then try again.</p>
     </section>
+    <section class="panel" id="p-held" hidden>
+      <p class="small" style="margin:0 0 6px">Not sent, because you switched away</p>
+      <h3 id="p-held-t"></h3>
+      <div class="row"><button class="btn pri press" id="held-send">Send</button><button class="btn sec press" id="held-drop">Discard</button></div>
+    </section>
     <section class="panel" id="p-open" hidden>
       <p class="small" style="margin:0 0 6px">When you opened V</p>
       <h3 id="p-open-t"></h3>
@@ -530,7 +535,7 @@ async function ask(text){
 // Its own address, so an OS that doesn't know it says 404: nothing private is ever sent down the ordinary road.
 let privBeat = 0;
 function setPriv(on){
-  stopAll(); // a turn never changes from one kind to the other half way
+  stopAll(); dropHeld(); // a turn never changes from one kind to the other half way
   S.priv = on; clearInterval(privBeat);
   wakeDo(on ? 'private' : 'public');
   if (on) privBeat = setInterval(() => wakeDo('private'), 20000);
@@ -658,6 +663,16 @@ function didToast(d){
 /* ---------- ears: Chrome speech recognition, plus the mic level for the orb ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, heard = '', sendOnEnd = false, quiet = 0;
+// Words that were cut short by switching apps wait here for a press: half a sentence could ask for the wrong thing.
+let unsent = '';
+function dropHeld(){ S.keep = false; unsent = ''; $('#p-held').hidden = true; }
+function gotWords(text){
+  if (!S.keep) return ask(text);
+  S.keep = false; setOrb('idle'); $('#q').textContent = '';
+  unsent = text; $('#p-held-t').textContent = '“' + text + '”'; $('#p-held').hidden = false;
+}
+$('#held-send').onclick = () => { const text = unsent; dropHeld(); if (text) ask(text); };
+$('#held-drop').onclick = dropHeld;
 async function openMic(){
   try {
     const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation:true, noiseSuppression:true } });
@@ -701,6 +716,7 @@ const wakeDo = what => wakeQ = wakeQ.then(() => fetch('/wake', { method:'POST', 
 const prewarm = () => fetch(store.base + '/assistant/prewarm', { method: 'POST', headers: { Authorization: 'Bearer ' + store.key } }).catch(() => {});
 async function listen(how = 'listen'){
   if (!store.key){ show('setup'); return; }
+  dropHeld();
   const priv = S.priv;
   if (!priv) prewarm();
   if (hears() && !priv){
@@ -726,7 +742,7 @@ async function listen(how = 'listen'){
     S.talk = talkTurn(store.hf ? 'listen' : 'hold', (text, problem) => {
       S.talk = null; closeMic();
       if (S.orb !== 'listening') return;
-      if (text){ quiet = 0; (priv ? askPrivate : ask)(text); return; }
+      if (text){ quiet = 0; (priv ? askPrivate : gotWords)(text); return; }
       setOrb('idle');
       if (problem) show('mic', `V couldn't recognise your speech on this Mac (${problem}). Your words weren't sent to Google.`);
       else if (store.hf && screen === 'ready' && ++quiet < 4) setTimeout(() => { if (S.orb === 'idle' && store.hf) listen(); }, 300);
@@ -751,7 +767,7 @@ async function listen(how = 'listen'){
     if (rec !== mine) return; // a recognizer that was cancelled
     rec = null; closeMic();
     if (S.orb !== 'listening') return;
-    if (sendOnEnd && heard){ quiet = 0; ask(heard); return; }
+    if (sendOnEnd && heard){ quiet = 0; gotWords(heard); return; }
     setOrb('idle');
     // hands-free keeps listening through silence, but gives up after about half a minute of it
     if (store.hf && sendOnEnd === false && screen === 'ready' && ++quiet < 4) setTimeout(() => { if (S.orb === 'idle' && store.hf) listen(); }, 300);
@@ -782,13 +798,19 @@ function press(){ quiet = 0;
   listen(); return 'hold';
 }
 function release(how){ clearTimeout(holding); if (how === 'hold' && S.orb === 'listening') stopListening(false); }
-// One hold at a time. It ends when let go, when another app or window comes to the front (the letting go
-// would never arrive, and the microphone would stay open), or after a minute.
+// One hold at a time. It ends when let go, or after a minute, or when another app or window comes to the
+// front: the letting go would never arrive, and the microphone would stay open.
 const MAX_HOLD = 60000;
 let held = null, longest = 0;
-function down(){ if (held) return; held = press(); longest = setTimeout(up, MAX_HOLD); }
+function down(){ if (held) return; S.keep = false; held = press(); longest = setTimeout(up, MAX_HOLD); }
 function up(){ clearTimeout(longest); const how = held; held = null; release(how); }
-addEventListener('blur', up);
+addEventListener('blur', () => {
+  if (held === 'hold' && S.orb === 'listening'){
+    if (S.priv){ clearTimeout(longest); held = null; stopAll(); return; } // private words are thrown away
+    S.keep = true; // the rest wait to be sent by hand
+  }
+  up();
+});
 for (const el of [$('#talk'), $('#orbbtn')]){
   el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); down(); });
   el.addEventListener('pointerup', up);
@@ -808,12 +830,12 @@ on('state', d => { W.on = d.on; W.problem = d.problem; wakeNote(); render(); });
 on('wake', () => {
   if (S.priv) return;
   if (!store.key || !store.base){ show('setup'); wakeDo('cancel'); return; }
-  prewarm();
+  dropHeld(); prewarm();
   S.turn++; S.abort && S.abort.abort(); stopSpeaking(); // "Hey V" while V talks stops it
   clearAnswer(); $('#q').textContent = ''; setOrb('listening');
 });
 on('level', d => { W.level = d.v; });
-on('heard', d => { $('#p-open').hidden = true; ask(d.text); });
+on('heard', d => { $('#p-open').hidden = true; gotWords(d.text); });
 on('quiet', () => { if (S.orb === 'listening') setOrb('idle'); });
 es.onerror = () => { W.on = false; W.problem = ''; wakeNote(); render(); if (S.orb === 'listening') setOrb('idle'); };
 function wakeNote(){

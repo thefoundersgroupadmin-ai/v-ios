@@ -246,8 +246,8 @@ let quiet = 0, mic = 0, log = [];
 const S = { orb:'idle', turn:1 }, store = {}, hears = () => false, wakeDo = () => {};
 const el = () => ({ on:{}, addEventListener(e, f){ this.on[e] = f; }, setPointerCapture(){} }), els = { '#talk':el(), '#orbbtn':el(), '#opts':{} }, $ = s => els[s];
 const win = {}, addEventListener = (e, f) => { win[e] = f; };
-const stopAll = () => { S.turn++; S.orb = 'idle'; };
-const listen = () => { S.orb = 'listening'; mic++; }, stopListening = () => { S.orb = 'idle'; mic--; log.push('sent'); };
+const stopAll = () => { S.turn++; if (S.orb === 'listening'){ mic--; log.push('thrown away'); } S.orb = 'idle'; };
+const listen = () => { S.orb = 'listening'; mic++; }, stopListening = () => { S.orb = 'idle'; mic--; log.push(S.keep ? 'kept' : 'sent'); };
 %s
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const space = { code:'Space', preventDefault(){}, target:{ closest: () => null } }, ptr = { preventDefault(){}, pointerId:1 };
@@ -260,12 +260,14 @@ const say = name => { console.log(name, mic, log.join()); log = []; };
   S.orb = 'speaking'; win.keydown(space); win.blur(); await wait(250); say('blur before it opens');
   win.keydown(space); els['#talk'].on.pointerdown(ptr); win.keyup(space); els['#talk'].on.pointerup(); say('both');
   win.blur(); say('nothing held');
+  S.priv = true; win.keydown(space); win.blur(); win.keyup(space); say('private');
+  win.keydown(space); win.keyup(space); say('private let go');
 })();
 """ % code
         got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
         self.assertEqual(got.stdout.splitlines(), [
-            "let go 0 sent", "app switched 0 sent", "late key-up 0 ", "mouse 0 sent", "too long 0 sent",
-            "blur before it opens 0 ", "both 0 sent", "nothing held 0 "], got.stderr)
+            "let go 0 sent", "app switched 0 kept", "late key-up 0 ", "mouse 0 kept", "too long 0 sent",
+            "blur before it opens 0 ", "both 0 sent", "nothing held 0 ", "private 0 thrown away", "private let go 0 sent"], got.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_a_stopped_clip_is_not_played_by_either_player(self):
@@ -315,6 +317,27 @@ const wait = () => new Promise(r => setTimeout(r, 30));
 """ % code
         got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
         self.assertEqual(got.stdout.splitlines(), ["hush", "hush,mic"], got.stderr)
+
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_words_cut_short_wait_for_a_press(self):
+        page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
+        start = page.index("// Words that were cut short")
+        code = page[start:page.index("const SR" if page.index("const SR") > start else "async function openMic", start)]
+        js = """
+const els = {}, $ = s => els[s] ??= { hidden:true }, S = {}, log = [], ask = t => log.push(t), setOrb = o => { S.orb = o; };
+%s
+const say = name => console.log(name, log.join(), els['#p-held']?.hidden ?? true);
+gotWords('add milk'); say('let go');
+S.keep = true; gotWords('cancel my'); say('cut short'); console.log(els['#p-held-t'].textContent, S.orb);
+$('#held-send').onclick(); say('send'); $('#held-send').onclick(); say('twice');
+S.keep = true; gotWords('delete'); $('#held-drop').onclick(); $('#held-send').onclick(); say('discard');
+gotWords('hello'); say('next');
+""" % code
+        got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(got.stdout.splitlines(), [
+            "let go add milk true", "cut short add milk false", "\u201ccancel my\u201d idle", "send add milk,cancel my true",
+            "twice add milk,cancel my true", "discard add milk,cancel my true", "next add milk,cancel my,hello true"], got.stderr)
 
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
