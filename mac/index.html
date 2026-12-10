@@ -759,7 +759,7 @@ function disarmClear(){ clearArmed = false; $('#clear').textContent = 'Clear con
 $('#retry').onclick = async () => { try { await call('GET', '/assistant/open'); greetFrom(null); } catch {} };
 
 /* ---------- the waiting item, when V opens ---------- */
-let opened = '';
+let opened = '', openedSay;
 async function greet(){
   if (!store.key) return;
   try {
@@ -772,11 +772,11 @@ async function greetFrom(r){
   const t = await r.text();
   let j = {}; try { j = JSON.parse(t.slice(0, 4096)); } catch {}
   if (!j.text) return;
-  opened = j.text;
+  opened = j.text; openedSay = j.say;
   $('#p-open-t').textContent = j.text;
   $('#p-open').hidden = false;
 }
-$('#open-hear').onclick = () => { $('#p-open').hidden = true; audio(); clearAnswer(); $('#q').textContent = 'When you opened V'; addSentence(opened); speak(opened); Q.onEmpty = () => setOrb('idle'); };
+$('#open-hear').onclick = () => { $('#p-open').hidden = true; audio(); clearAnswer(); $('#q').textContent = 'When you opened V'; addSentence(opened); speak(opened, openedSay); Q.onEmpty = () => setOrb('idle'); };
 $('#open-not').onclick = () => { $('#p-open').hidden = true; };
 addEventListener('focus', catchUp);
 setInterval(() => { if (shared && !document.hidden && S.orb === 'idle') catchUp(); }, 30000); // left open: what other devices add or forget shows here too
