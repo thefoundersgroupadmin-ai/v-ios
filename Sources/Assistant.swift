@@ -99,22 +99,24 @@ enum AssistantAPI {
         AssistantError(message: "I can't reach your assistant at \(r.url?.host ?? "?"). Until Tailscale is set up I only work on the same Wi-Fi as the Mac.")
     }
 
-    // What V should say first when it opens: GET /assistant/open answers 200 {"text"} or 204 (nothing).
+    // What V should say first when it opens: GET /assistant/open answers 200 {"text", "say"} or 204 (nothing).
+    // say is text spelled for the voice; an older server leaves it out.
     // Each item is handed out once, so this is never retried after a 200.
-    static func openText() async -> String? {
+    static func openText() async -> (text: String, say: String)? {
         guard let r = try? request("GET", "/assistant/open"),
               let (bytes, resp) = try? await URLSession.shared.bytes(for: r),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         var data = Data()
         do {
-            for try await b in bytes { // stops at 4 KB without reading the rest
+            for try await b in bytes { // stops at 16 KB without reading the rest
                 data.append(b)
-                if data.count > 4096 { return nil }
+                if data.count > 16384 { return nil }
             }
         } catch { return nil }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let text = (json["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-        return text
+        let say = json["say"] as? String ?? ""
+        return (text, say.isEmpty ? text : say)
     }
 
     // What was said on any of the owner's devices. nil: unreachable, or a server without it yet (404).
@@ -425,6 +427,7 @@ struct AssistantView: View {
     @AppStorage("v.talk") private var talkAsked = false // "Talk to V" was run (Talk.swift)
     @Environment(\.scenePhase) private var scenePhase
     @State private var openNote = "" // what /assistant/open gave, waiting for a tap
+    @State private var openSay = "" // the same, spelled for the voice
     @State private var wasInBackground = true // the first launch counts as an open
     @State private var state = "Hold the button and talk."
     @State private var answer = ""
@@ -470,13 +473,13 @@ struct AssistantView: View {
                         Text(openNote).font(.callout).multilineTextAlignment(.center)
                         HStack {
                             Button("Tap to hear") {
-                                let said = openNote
+                                let (said, say) = (openNote, openSay)
                                 openNote = ""
                                 answer = said
                                 liveTurn = ""
                                 Task { // the voice may not be loaded yet on first use
                                     if !spike.ready { await spike.load() }
-                                    spike.enqueue(said)
+                                    spike.enqueue(say)
                                 }
                             }.buttonStyle(.borderedProminent)
                             Button("Not now") { openNote = "" }.buttonStyle(.bordered)
@@ -536,13 +539,13 @@ struct AssistantView: View {
             wasInBackground = false
             guard KeyStore.get() != nil, !AssistantAPI.base.isEmpty, !talking, !working, !spike.speaking else { return }
             Task {
-                guard let said = await AssistantAPI.openText() else { return }
-                if talking || working { openNote = said; return } // a turn started meanwhile: keep it for a tap
-                guard handsFree else { openNote = said; return } // never talks out loud uninvited
+                guard let (said, say) = await AssistantAPI.openText() else { return }
+                if talking || working { (openNote, openSay) = (said, say); return } // a turn started meanwhile: keep it for a tap
+                guard handsFree else { (openNote, openSay) = (said, say); return } // never talks out loud uninvited
                 if !spike.ready { await spike.load() }
                 answer = said
                 liveTurn = ""
-                spike.enqueue(said)
+                spike.enqueue(say)
                 await spike.finished()
                 if !talking { await begin() } // then listen
             }

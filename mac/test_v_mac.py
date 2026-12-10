@@ -2,6 +2,8 @@
 import http.client
 import importlib.util
 import os
+import shutil
+import subprocess
 import threading
 import time
 import unittest
@@ -71,6 +73,24 @@ class ProxyTest(unittest.TestCase):
         c = http.client.HTTPConnection("127.0.0.1", px.server_port, timeout=5)
         c.request("GET", "/")
         self.assertIn(b"<!DOCTYPE html>", c.getresponse().read())
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_the_opening_message_shows_its_text_and_speaks_its_say(self):
+        page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
+        start = page.index("let opened = ")
+        code = page[start:page.index("\n", page.index("$('#open-hear').onclick", start))]
+        js = """
+const els = {}, $ = s => els[s] ??= {}, out = [], Q = {};
+const audio = () => {}, clearAnswer = audio, addSentence = t => out.push(t), speak = (t, s) => out.push(t, s);
+%s
+(async () => {
+  await greetFrom({status: 200, text: async () => JSON.stringify({text: "Siobhan rang.", say: "Shivawn rang."})});
+  els['#open-hear'].onclick();
+  console.log(JSON.stringify([els['#p-open-t'].textContent, ...out]));
+})();
+""" % code
+        got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(got.stdout.strip(), '["Siobhan rang.","Siobhan rang.","Siobhan rang.","Shivawn rang."]', got.stderr)
 
 
 class TtsTest(unittest.TestCase):

@@ -770,7 +770,7 @@ async function greet(){
 async function greetFrom(r){
   if (!r || r.status !== 200) return; // 204 nothing waiting, 404 an OS without it yet
   const t = await r.text();
-  let j = {}; try { j = JSON.parse(t.slice(0, 4096)); } catch {}
+  let j = {}; try { j = JSON.parse(t.slice(0, 16384)); } catch {}
   if (!j.text) return;
   opened = j.text; openedSay = j.say;
   $('#p-open-t').textContent = j.text;
