@@ -24,4 +24,4 @@ it. It also needs, once:
     #   asr-models: sherpa-onnx-moonshine-tiny-en-int8.tar.bz2 (MIT), silero_vad.onnx (MIT)
 
 Then run `v-mac` and paste the setup link in Options. The key stays in the browser's localStorage. With
-"Hey V" off, speech recognition is Chrome's, which sends audio to Google. Tests: `~/.v-mac/venv/bin/python -m unittest mac/test_v_mac.py`.
+"Hey V" off, speech recognition is Chrome's, which sends audio to Google, unless "Recognise the talk button's speech on this Mac" is ticked in Options. Tests: `~/.v-mac/venv/bin/python -m unittest mac/test_v_mac.py`.

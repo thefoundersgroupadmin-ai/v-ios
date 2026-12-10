@@ -163,6 +163,41 @@ class Wake:
 wake = Wake()
 
 
+class Talk:
+    """The talk button: the page's microphone, open only while someone is talking, is recognised here.
+    hear() takes the next piece of sound and answers {"heard": text} or {"quiet": true} when the turn is over."""
+
+    def __init__(self):
+        self.lock, self.ears, self.out = threading.Lock(), None, {}
+
+    def said(self, event, d):
+        if event in ("heard", "quiet"):
+            self.out = {"heard": d["text"]} if event == "heard" else {"quiet": True}
+
+    def hear(self, do, sound):
+        with self.lock:
+            if self.ears is None:
+                if do == "cancel":
+                    return {}
+                from ears import Ears  # raises when it isn't installed, or the models are missing
+                self.ears = Ears(self.said)
+            self.out = {}
+            if do in ("hold", "listen", "cancel"):  # a new turn forgets the last one's sound
+                getattr(self.ears, do)()
+            import numpy as np
+            x = np.frombuffer(sound[:len(sound) // 4 * 4], "<f4")
+            if len(x) and self.ears.mode != "wake":  # between turns nothing is listened to
+                self.ears.feed(x)
+            if do == "release":
+                if self.ears.mode == "question":  # hands-free, tapped to stop: send what was said so far
+                    self.ears.mode = "hold"
+                self.ears.release()
+            return self.out
+
+
+talk = Talk()
+
+
 CLIP = "v-mac-clip-"
 
 
@@ -179,6 +214,8 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "v-mac"
 
     def log_message(self, fmt, *args):  # method, path and status only; never headers
+        if getattr(self, "path", "") == "/hear/more" and "200" in map(str, args):
+            return  # eight a second while the owner talks
         sys.stderr.write("%s %s\n" % (time.strftime("%H:%M:%S"), fmt % args))
 
     def foreign(self):
@@ -211,6 +248,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.wake_do()
         if self.path == "/play":
             return self.play()
+        if self.path.startswith("/hear/"):
+            return self.hear()
         if self.path.startswith("/api/"):
             return self.proxy()
         if self.path == "/tts":
@@ -266,6 +305,17 @@ class Handler(BaseHTTPRequestHandler):
         else:
             return self.reply(400, "application/json", b'{"error":"unknown"}')
         self.reply(200, "application/json", json.dumps(wake.state()).encode())
+
+    def hear(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        do = self.path[len("/hear/"):]
+        if do not in ("hold", "listen", "more", "release", "cancel") or n > 4 << 20:
+            return self.reply(400, "application/json", b'{"error":"unknown"}')
+        try:
+            out, status = talk.hear(do, self.rfile.read(n)), 200
+        except Exception as e:  # said plainly on the page: speech never goes anywhere else instead
+            out, status = {"error": "%s: %s" % (type(e).__name__, e)}, 503
+        self.reply(status, "application/json", json.dumps(out).encode())
 
     def play(self):
         """Plays the page's WAV here: Chrome keeps a window that nobody has clicked silent."""

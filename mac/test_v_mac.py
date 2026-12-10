@@ -110,6 +110,63 @@ console.log(out.length);
         self.assertEqual(got.stdout.strip(), "3", got.stderr)
 
 
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_the_talk_button_uses_this_mac_only_when_asked_and_then_never_chrome(self):
+        page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
+        code = page[page.index("let rec = null"):page.index("/* ---------- controls: hold")]
+        js = """
+let chrome = 0, shown = '', asked = '', posts = [], reply = {}, status = 200, tap;
+class SR { constructor(){ chrome++; } start(){} abort(){} stop(){} }
+const W = {}, S = { orb:'idle' }, store = { key:'k', base:'' }, el = {}, $ = () => el;
+let screen = 'ready';
+const show = (s, t) => { shown = t || s; }, setOrb = o => { S.orb = o; }, clearAnswer = () => {};
+const stopAll = () => { stopListening(true); setOrb('idle'); }, ask = t => { asked = t; setOrb('thinking'); };
+const node = () => ({ connect(){}, disconnect(){}, createAnalyser: node });
+const audio = () => ({ createAnalyser: () => ({ fftSize:0 }), createMediaStreamSource: node });
+class AudioContext { createScriptProcessor(){ return tap = node(); } createMediaStreamSource(){ return node(); } close(){} }
+Object.defineProperty(globalThis, 'navigator', { value: { language:'en', mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop(){ closed++; } }] }) } } });
+let closed = 0;
+globalThis.fetch = async u => { if (u.startsWith('/hear/')) posts.push(u.slice(6));
+  return { ok: status === 200, status, json: async () => u === '/hear/release' || status !== 200 ? reply : {} }; };
+const wait = () => new Promise(r => setTimeout(r, 300));
+%s
+(async () => {
+  await listen(); console.log('default', chrome, posts.length); stopAll();
+  store.local = true; chrome = 0; closed = 0; reply = { heard:'ring Priya' };
+  await listen(); tap.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(4) } });
+  stopListening(false); await wait();
+  console.log('local', chrome, posts.join(), asked, 'closed', closed);
+  S.orb = 'idle'; status = 503; reply = { error:'no models' }; asked = '';
+  await listen(); await wait();
+  console.log('broken', chrome, S.orb, /no models/.test(shown), asked === '');
+  S.orb = 'idle'; status = 200; posts = [];
+  await listen(); stopAll(); await listen(); await wait();
+  console.log('again', posts.join(), S.orb); stopAll();
+})();
+""" % code
+        got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(got.stdout.splitlines(), [
+            "default 1 0", "local 0 hold,more,release ring Priya closed 1", "broken 0 idle true true",
+            "again hold,cancel,hold listening"], got.stderr)
+
+
+class TalkTest(unittest.TestCase):
+    def post(self, what, body=b"", **headers):
+        c = http.client.HTTPConnection("127.0.0.1", serve(vmac.Handler).server_port, timeout=20)
+        c.request("POST", "/hear/" + what, body=body, headers=headers)
+        r = c.getresponse()
+        return r.status, r.read().decode()
+
+    def test_without_its_models_it_says_so(self):
+        with mock.patch.object(vmac, "talk", vmac.Talk()), mock.patch.dict("sys.modules", {"ears": None}):
+            status, body = self.post("hold")
+        self.assertEqual(status, 503)
+        self.assertIn("error", body)
+
+    def test_another_site_is_refused(self):
+        self.assertEqual(self.post("hold", Origin="https://evil.example")[0], 403)
+
+
 class ClipTest(unittest.TestCase):
     def test_a_clip_left_by_a_v_that_was_stopped_goes_at_the_next_start(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(tempfile, "tempdir", d):
@@ -234,12 +291,27 @@ class EarsTest(unittest.TestCase):
             x = self.np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype("float32") / 32768
         x = self.np.concatenate([self.np.zeros(8000, "float32"), x, self.np.zeros(16000 * quiet, "float32")])
         self.out.clear()
+        self.samples = x
         for i in range(0, len(x), 1600):
             self.ears.feed(x[i:i + 1600])
         return [o for o in self.out if o[0] != "level"]
 
     def test_a_question_in_the_same_breath(self):
         self.assertEqual(self.say("Hey V, what needs me today?", 2), [("wake", None), ("heard", "What needs me today?")])
+
+    def test_the_talk_button_hears_only_while_it_is_held(self):
+        talk = vmac.Talk()
+        talk.ears, self.ears.emit = self.ears, talk.said
+        self.say("This was said before the button.", 0)  # makes the samples; heard by nobody's turn
+        sound = self.np.concatenate([self.samples, self.np.zeros(4000, "<f4")]).astype("<f4").tobytes()
+        talk.hear("cancel", b"")
+        self.assertEqual(talk.hear("more", sound), {})
+        self.assertEqual(talk.hear("release", b""), {})
+        for how in ("hold", "listen"):
+            talk.hear(how, b"")
+            got = talk.hear("more", sound) or talk.hear("release", b"")
+            self.assertIn("before the button", got.get("heard", ""), how)
+        self.assertEqual(len(self.ears.buf), 0)  # nothing said is kept
 
     def test_the_word_alone_then_nothing(self):
         self.assertEqual(self.say("Hey V.", 8), [("wake", None), ("quiet", None)])

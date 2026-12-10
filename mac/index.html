@@ -191,6 +191,7 @@ dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
   <div class="line"><input type="checkbox" id="wake"><label for="wake" style="margin:0;color:var(--t1)">Answer to &ldquo;Hey V&rdquo;</label></div>
   <p class="note" id="wakenote"></p>
   <div class="line"><input type="checkbox" id="hf"><label for="hf" style="margin:0;color:var(--t1)">Hands-free: listen again after each answer</label></div>
+  <div class="line"><input type="checkbox" id="local"><label for="local" style="margin:0;color:var(--t1)">Recognise the talk button's speech on this Mac (private, but mishears more)</label></div>
   <label>Voice</label>
   <p class="note" id="voicenote"></p>
   <p class="note" id="earnote" style="margin-top:16px"></p>
@@ -205,6 +206,7 @@ const store = {
   get key(){ return localStorage.getItem('v.key') || '' },
   get base(){ return localStorage.getItem('v.base') || '' },
   get hf(){ return localStorage.getItem('v.hf') === '1' },
+  get local(){ return localStorage.getItem('v.local') === '1' }, // recognise the talk button's speech on this Mac
 };
 
 // A pasted vapp://setup link gives the key and the server's path; a bare key keeps the path saved before.
@@ -578,8 +580,30 @@ async function openMic(){
     return false;
   }
 }
+// One turn of talk: the microphone's sound goes to v-mac a piece at a time, in order. With `how`
+// hold it ends when end() is called; with listen, at a pause.
+let hearQ = Promise.resolve(); // one queue for every turn: a late cancel must not land in the next one
+function talkTurn(how, done){
+  const c = new AudioContext({ sampleRate: 16000 }), tap = c.createScriptProcessor(2048, 1, 1);
+  c.createMediaStreamSource(S.mic.st).connect(tap); tap.connect(c.destination);
+  let over = false;
+  const close = () => { over = true; tap.disconnect(); c.close(); };
+  const send = (what, sound) => hearQ = hearQ.then(async () => {
+    if (over && what !== 'cancel') return;
+    const r = await fetch('/hear/' + what, { method:'POST', body: sound }), j = await r.json().catch(() => ({}));
+    if (over) return;
+    if (!r.ok) throw Error(j.error || r.status);
+    if ('heard' in j || j.quiet || what === 'release'){ close(); done(j.heard || '', ''); }
+  }).catch(e => { if (!over){ close(); done('', e.message); } });
+  send(how);
+  tap.onaudioprocess = e => send('more', e.inputBuffer.getChannelData(0).slice());
+  return {
+    end: () => setTimeout(() => { if (!over) send('release'); }, 200), // the last word is still on its way in
+    cancel: () => { if (!over){ close(); send('cancel'); } },
+  };
+}
 function closeMic(){ if (S.mic){ S.mic.st.getTracks().forEach(t => t.stop()); S.mic = null; } }
-// With "Hey V" on, every question is recognised on this Mac by v-mac; Chrome's recognition isn't used.
+// With "Hey V" on, every question is recognised on this Mac by v-mac, which has the microphone.
 const hears = () => W.on && !W.problem;
 let wakeQ = Promise.resolve(); // in order: a quick release must not overtake its hold
 const wakeDo = what => wakeQ = wakeQ.then(() => fetch('/wake', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ do: what }) })).catch(() => {});
@@ -594,13 +618,26 @@ async function listen(how = 'listen'){
     if (how === 'hold'){ clearAnswer(); $('#q').textContent = ''; } // a follow-up leaves the answer up
     await wakeDo(how); return;
   }
-  if (!SR){ show('mic', 'This browser has no speech recognition. Use Chrome.'); return; }
+  const local = store.local;
+  if (!local && !SR){ show('mic', 'This browser has no speech recognition. Use Chrome.'); return; }
   if (S.orb === 'listening') return;
   stopAll();
   if (screen === 'mic') show('ready');
   setOrb('listening');
   if (!await openMic()){ setOrb('idle'); return; }
   if (S.orb !== 'listening'){ closeMic(); return; } // let go before the mic opened
+  if (local){ // Chrome's recognition is never used instead, even when this one fails
+    clearAnswer(); $('#q').textContent = '';
+    S.talk = talkTurn(store.hf ? 'listen' : 'hold', (text, problem) => {
+      S.talk = null; closeMic();
+      if (S.orb !== 'listening') return;
+      if (text){ quiet = 0; ask(text); return; }
+      setOrb('idle');
+      if (problem) show('mic', `V couldn't recognise your speech on this Mac (${problem}). Your words weren't sent to Google.`);
+      else if (store.hf && screen === 'ready' && ++quiet < 4) setTimeout(() => { if (S.orb === 'idle' && store.hf) listen(); }, 300);
+    });
+    return;
+  }
   heard = ''; sendOnEnd = true;
   const mine = rec = new SR();
   rec.lang = navigator.language || 'en-US';
@@ -629,6 +666,7 @@ async function listen(how = 'listen'){
 }
 function stopListening(cancel){
   if (hears()){ if (S.orb === 'listening') wakeDo(cancel ? 'cancel' : 'release'); return; }
+  if (S.talk){ if (cancel){ S.talk.cancel(); S.talk = null; closeMic(); } else S.talk.end(); return; }
   if (cancel){ const r = rec; rec = null; if (r) r.abort(); closeMic(); return; }
   if (rec) rec.stop(); else if (S.orb === 'listening') { closeMic(); setOrb('idle'); }
 }
@@ -677,8 +715,8 @@ function wakeNote(){
   c.title = W.on ? 'Switch the microphone off' : 'Switch Hey V on';
   $('#wake').checked = W.on;
   $('#wakenote').textContent = W.problem || "The microphone stays on while this is ticked. What it hears stays on this Mac; only your question, as text, goes to your OS.";
-  $('#earnote').textContent = W.on && !W.problem ? 'Your speech is recognised on this Mac.'
-    : "With Hey V off, speech recognition uses Chrome's built-in service, which sends your audio to Google.";
+  $('#earnote').textContent = (W.on && !W.problem) || store.local ? 'Your speech is recognised on this Mac.'
+    : "With Hey V off and the box above not ticked, speech recognition uses Chrome's built-in service, which sends your audio to Google.";
 }
 function wakeSwitch(yes){ if (!yes && S.orb === 'listening') setOrb('idle'); $('#wakenote').textContent = yes ? 'Starting…' : ''; wakeDo(yes ? 'on' : 'off'); }
 $('#wake').onchange = e => wakeSwitch(e.target.checked);
@@ -689,7 +727,7 @@ function openOpts(){
   disarmClear();
   $('#setup').value = '';
   $('#keynote').textContent = store.key ? 'A key is saved in this browser. Paste a new one to replace it.' : 'No key yet.';
-  $('#hf').checked = store.hf; voiceNote();
+  $('#hf').checked = store.hf; $('#local').checked = store.local; voiceNote();
   $('#opts').showModal();
 }
 $('#optsbtn').onclick = openOpts;
@@ -702,6 +740,7 @@ $('#save').onclick = () => {
     localStorage.setItem('v.key', s.key); localStorage.setItem('v.base', s.base);
   }
   localStorage.setItem('v.hf', $('#hf').checked ? '1' : '0');
+  if ($('#local').checked !== store.local){ if (S.orb === 'listening') stopAll(); localStorage.setItem('v.local', $('#local').checked ? '1' : '0'); }
   $('#setup').value = '';
   $('#opts').close();
   show(store.key ? 'ready' : 'setup');
