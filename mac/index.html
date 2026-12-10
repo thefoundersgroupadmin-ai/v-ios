@@ -386,6 +386,7 @@ async function playBuffer(b){
   return new Promise(res => { src.onended = () => { S.out = null; res(); }; src.start(); });
 }
 function stopSpeaking(){
+  if (K.state === 'failed') K.state = 'loading'; // one failure isn't for good: the next answer tries again
   Q.epoch++; Q.playing = false; Q.items = []; Q.synth = Promise.resolve(); Q.onEmpty = null;
   try { Q.src && Q.src.stop(); } catch {}
   S.out = null;
@@ -475,6 +476,8 @@ function addSentence(text, cls){
   const s = document.createElement('span'); s.className = 'in' + (cls ? ' ' + cls : ''); s.textContent = text + ' ';
   $('#a').append(s); $('#convo').scrollTop = 1e9;
 }
+// What went wrong is said as well as shown: whoever asked may not be looking.
+function sayProblem(text, detail){ addSentence(detail || text, 'err'); speak(text); }
 function markSpoken(text){ for (const s of $('#a').children) if (s.textContent === text + ' ' && !s.classList.contains('done')){ s.classList.add('done'); break; } }
 
 async function ask(text){
@@ -484,11 +487,12 @@ async function ask(text){
   stopSpeaking(); clearAnswer(); $('#cards').textContent = '';
   $('#q').textContent = '“' + text + '”';
   setOrb('thinking');
-  const t0 = performance.now(); let first = 0, filler = 0, n = 0;
+  const t0 = performance.now(); let first = 0, filler = 0, n = 0, failed = false;
   Q.onEmpty = null;
   try {
     const r = await call('POST', '/assistant/ask', { text }, 'text/event-stream');
-    if (!r.ok){ const j = await r.json().catch(() => ({})); addSentence(`Server error ${r.status}: ${j.error || 'no details'}`, 'err'); return finish(turn); }
+    if (!r.ok){ const j = await r.json().catch(() => ({})); if (turn !== S.turn) return;
+      sayProblem(r.status === 429 ? "That's a lot of questions at once. Try again in a minute." : "Sorry, that didn't work. Try again in a minute.", `Server error ${r.status}: ${j.error || 'no details'}`); return finish(turn); }
     if (!(r.headers.get('content-type') || '').includes('text/event-stream')){
       const j = await r.json();
       if (j.text && j.say){ addSentence(j.text); speak(j.text, j.say); n++; }
@@ -501,17 +505,20 @@ async function ask(text){
           if (d.filler){ filler = filler || performance.now() - t0; continue; } // "Let me check.": said, but not an answer
           if (!first){ first = performance.now() - t0; }
           n++;
-        } else if (ev === 'error' && d.text) addSentence(d.text, 'err');
+        } else if (ev === 'error' && d.text){ sayProblem(d.text); failed = true; }
         else if (ev === 'confirm' && d.id) confirmCard(d);
         else if (ev === 'did' && d.id) didToast(d);
         else if (ev === 'done'){ liveTurn = d.turnId || ''; catchUp(); }
       }
     }
+    if (turn !== S.turn) return;
+    if (!n && !failed) sayProblem("Sorry, I didn't get an answer. Try again.");
     $('#meta').textContent = n ? (filler ? `Filler ${(filler/1000).toFixed(1)} s · ` : '') + `First sentence ${(first/1000 || 0).toFixed(1)} s · whole answer ${((performance.now()-t0)/1000).toFixed(1)} s` : '';
   } catch (e) {
-    if (e instanceof Halt || e.name === 'AbortError' || turn !== S.turn) { if (turn === S.turn) setOrb('idle'); return; }
-    if (e instanceof TypeError) show('offline', 'This page lost its connection to V for Mac. Run v-mac again.');
-    else addSentence(e.message, 'err');
+    if (e.name === 'AbortError' || turn !== S.turn) { if (turn === S.turn) setOrb('idle'); return; }
+    if (e instanceof Halt) speak(screen === 'key' ? 'Your OS refused my key.' : "I can't reach your OS."); // show() has the details up
+    else if (e instanceof TypeError) show('offline', 'This page lost its connection to V for Mac. Run v-mac again.'); // no voice either
+    else sayProblem("Sorry, that didn't work. Try again in a minute.", e.message);
   }
   finish(turn);
 }
@@ -572,8 +579,9 @@ async function askPrivate(text){
     };
     if (Q.playing || Q.items.length) Q.onEmpty = after; else after();
   } else {
-    addSentence((not ? 'Not saved. ' : "Your OS didn't confirm that, so it may not be saved. ") + 'Private is still on.', 'err');
-    setOrb('idle');
+    sayProblem((not ? 'Not saved. ' : "Your OS didn't confirm that, so it may not be saved. ") + 'Private is still on.');
+    const mine = S.turn, after = () => { if (mine === S.turn) setOrb('idle'); }; // no listening again by itself
+    if (Q.playing || Q.items.length) Q.onEmpty = after; else after();
   }
 }
 let privShown = false; // a private answer is on the screen

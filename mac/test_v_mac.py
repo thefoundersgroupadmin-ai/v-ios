@@ -191,6 +191,49 @@ const tick = () => new Promise(r => setTimeout(r, 20));
 
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_what_goes_wrong_is_said_and_the_voice_tries_again(self):
+        page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
+        start = page.index("function clearAnswer")
+        code = page[start:page.index("/* ---------- Private")]
+        stop = page[page.index("function stopSpeaking"):]
+        js = """
+const els = {}, $ = s => els[s] ??= { append(x){ log.push('shows ' + x.textContent.trim()); }, children: [] };
+let log = [], screen = 'ready', next, liveTurn = '';
+const K = { state:'failed' }, Q = { playing:false, items:[] }, S = { turn:0 }, store = { key:'k', base:'b' };
+const document = { createElement: () => ({}) }, drawHistory = () => {}, setOrb = o => { S.orb = o; }, speak = t => log.push('says ' + t);
+const show = s => { screen = s; }, finish = () => log.push('end'), catchUp = () => {}, performance = { now: () => 0 };
+class Halt extends Error {}
+const call = async () => next();
+async function* sse(r){ yield* r.events; }
+const answer = (...events) => () => ({ ok:true, headers: { get: () => 'text/event-stream' }, events });
+const refuse = status => () => ({ ok:false, status, json: async () => ({ error:'boom' }) });
+const fail = e => () => { throw e; };
+%s
+%s
+const go = async (name, f) => { log = []; next = f; await ask('hi'); console.log(name + ': ' + log.join(' / ')); };
+(async () => {
+  await go('fine', answer(['sentence', { text:'Hello.' }], ['done', {}])); console.log('voice ' + K.state);
+  await go('busy', refuse(429));
+  await go('broken', refuse(500));
+  await go('error', answer(['error', { text:'My brain is down.' }], ['done', {}]));
+  await go('empty', answer(['sentence', { text:'Let me check.', filler:'true' }], ['done', {}]));
+  await go('away', () => { screen = 'offline'; throw new Halt(); });
+  await go('key', () => { screen = 'key'; throw new Halt(); });
+  await go('stopped', () => { S.turn++; return refuse(500)(); });
+  await go('abort', fail(Object.assign(new Error(), { name:'AbortError' })));
+})();
+""" % (code, stop[:stop.index("\n}") + 2])
+        got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(got.stdout.splitlines(), [
+            "fine: shows Hello. / says Hello. / end", "voice loading",
+            "busy: shows Server error 429: boom / says That's a lot of questions at once. Try again in a minute. / end",
+            "broken: shows Server error 500: boom / says Sorry, that didn't work. Try again in a minute. / end",
+            "error: shows My brain is down. / says My brain is down. / end",
+            "empty: shows Let me check. / says Let me check. / shows Sorry, I didn't get an answer. Try again. / says Sorry, I didn't get an answer. Try again. / end",
+            "away: says I can't reach your OS. / end", "key: says Your OS refused my key. / end", "stopped: ", "abort: "], got.stderr)
+
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_talk_button_uses_this_mac_only_when_asked_and_then_never_chrome(self):
         page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
         code = page[page.index("let rec = null"):page.index("/* ---------- controls: hold")]
@@ -245,6 +288,7 @@ const show = (s, t) => { shown = t || s; }, setOrb = o => { S.orb = o; }, clearA
 const K = { state:'ready' }; let bodies = [];
 let cleared = 0, fail = 0;
 const addSentence = t => { said = said ? said + '|' + t : t; };
+const sayProblem = addSentence;
 const stopAll = () => { hidePriv(); S.turn++; stopListening(true); setOrb('idle'); };
 const finish = () => setOrb('idle');
 const call = async (m, path, body) => { sent.push(path); bodies.push(body); if (fail-- > 0) throw TypeError('gone'); return { ok: status === 200, status, headers: new Map([['content-type', 'application/json']]), json: async () => reply }; };
