@@ -138,6 +138,35 @@ console.log(out.length);
 
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_one_press_stops_v_and_holding_it_listens(self):
+        page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
+        start = page.index("/* ---------- controls: hold")
+        code = page[start:page.index("for (const el of", start)]
+        js = """
+let quiet = 0, wake = false, log = [];
+const S = { orb:'speaking', turn:1 }, store = {}, hears = () => wake, wakeDo = w => log.push(w);
+const stopAll = () => { S.turn++; S.orb = 'idle'; log.push('stop'); };
+const listen = how => { S.orb = 'listening'; log.push('listen'); }, stopListening = () => { S.orb = 'idle'; log.push('send'); };
+%s
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const go = async (name, held, then) => { log = []; S.orb = name === 'thinking' ? name : 'speaking';
+  const how = press(); if (then) then(); await wait(held); release(how); await wait(300); console.log(name, log.join()); };
+(async () => {
+  await go('tap', 80);
+  await go('hold', 350);
+  await go('thinking', 350);
+  wake = true; await go('hey v', 350); wake = false;
+  await go('overtaken', 350, () => { S.turn++; S.orb = 'thinking'; });
+  store.hf = true; await go('hands-free', 350);
+})();
+""" % code
+        got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(got.stdout.splitlines(), [
+            "tap stop", "hold stop,listen,send", "thinking stop,listen,send", "hey v stop,listen,send",
+            "overtaken stop", "hands-free stop"], got.stderr)
+
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_talk_button_uses_this_mac_only_when_asked_and_then_never_chrome(self):
         page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
         code = page[page.index("let rec = null"):page.index("/* ---------- controls: hold")]

@@ -252,7 +252,7 @@ function render(){
   $('#wave').classList.toggle('sp', S.orb === 'speaking');
   $('#talk').classList.toggle('held', S.orb === 'listening');
   $('#talk-t').textContent = S.orb === 'listening' ? (hears() && !S.priv ? 'Listening' : store.hf ? 'Listening, tap to stop' : 'Let go to send')
-    : S.orb === 'thinking' || S.orb === 'speaking' ? 'Stop' : (S.priv ? 'Private: ' : '') + (store.hf ? 'Tap to talk' : 'Hold to talk');
+    : S.orb === 'thinking' || S.orb === 'speaking' ? (store.hf && !(hears() && !S.priv) ? 'Stop' : 'Stop, or hold to talk') : (S.priv ? 'Private: ' : '') + (store.hf ? 'Tap to talk' : 'Hold to talk');
   $('#hfchip').hidden = !store.hf;
   const pc = $('#privchip');
   pc.className = 'chip press ' + (S.priv ? 'priv' : 'off'); pc.setAttribute('aria-pressed', !!S.priv);
@@ -753,13 +753,21 @@ function stopListening(cancel){
 }
 
 /* ---------- controls: hold (push-to-talk) or tap (hands-free) ---------- */
+let holding = 0; // a press that stopped V, until it's long enough to be a hold
 function press(){ quiet = 0;
-  if (S.orb === 'thinking' || S.orb === 'speaking'){ stopAll(); return 'stopped'; }
-  if (hears() && !S.priv){ if (S.orb === 'listening') wakeDo('hold'); else listen('hold'); return 'hold'; }
+  const ears = hears() && !S.priv;
+  if (S.orb === 'thinking' || S.orb === 'speaking'){ // a tap only stops V, with the microphone left shut; held, it's the owner's turn
+    stopAll();
+    if (store.hf && !ears) return 'stopped';
+    const turn = S.turn;
+    holding = setTimeout(() => { if (turn === S.turn && S.orb === 'idle') listen('hold'); }, 200);
+    return 'hold';
+  }
+  if (ears){ if (S.orb === 'listening') wakeDo('hold'); else listen('hold'); return 'hold'; }
   if (store.hf){ if (S.orb === 'listening') stopListening(false); else listen(); return 'hf'; }
   listen(); return 'hold';
 }
-function release(how){ if (how === 'hold' && S.orb === 'listening') stopListening(false); }
+function release(how){ clearTimeout(holding); if (how === 'hold' && S.orb === 'listening') stopListening(false); }
 for (const el of [$('#talk'), $('#orbbtn')]){
   let how = null;
   el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); how = press(); });
