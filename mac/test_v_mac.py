@@ -150,6 +150,53 @@ const wait = () => new Promise(r => setTimeout(r, 300));
             "again hold,cancel,hold listening"], got.stderr)
 
 
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_a_private_turn_goes_to_the_journal_or_nowhere(self):
+        page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
+        ask = page[page.index("async function ask(text)"):page.index("function finish(turn)")].replace("$('#privchip').onclick", "let press; press")
+        ears = page[page.index("let rec = null"):page.index("/* ---------- controls: hold")]
+        js = """
+let chrome = 0, mics = 0, shown = '', said = '', sent = [], wakes = [], dead = false, status = 404, reply = { text:'from a page that is not the journal' };
+class SR { constructor(){ chrome++; } start(){} abort(){} stop(){} }
+class Halt extends Error {}
+const W = { on:true }, S = { orb:'idle', turn:0 }, Q = { items:[] }, store = { key:'k', base:'/api', hf:true, local:false }, el = {}, $ = () => el;
+let screen = 'ready';
+const show = (s, t) => { shown = t || s; }, setOrb = o => { S.orb = o; }, clearAnswer = () => {}, render = () => {}, stopSpeaking = () => {}, speak = () => {}, catchUp = () => {};
+const addSentence = t => { said = t; };
+const stopAll = () => { S.turn++; stopListening(true); setOrb('idle'); };
+const finish = () => setOrb('idle');
+const call = async (m, path, body) => { sent.push(path); return { ok: status === 200, status, headers: new Map([['content-type', 'application/json']]), json: async () => reply }; };
+const node = () => ({ connect(){}, disconnect(){}, createAnalyser: node });
+const audio = () => ({ createAnalyser: () => ({ fftSize:0 }), createMediaStreamSource: node });
+class AudioContext { createScriptProcessor(){ return node(); } createMediaStreamSource(){ return node(); } close(){} }
+Object.defineProperty(globalThis, 'navigator', { value: { language:'en', mediaDevices: { getUserMedia: async () => { mics++; return { getTracks: () => [{ stop(){} }] }; } } } });
+globalThis.fetch = async (u, o) => {
+  if (u === '/wake') wakes.push(JSON.parse(o.body).do);
+  if (u.includes('prewarm')) sent.push('prewarm');
+  return dead ? { ok:false, status:503, json: async () => ({ error:'no models' }) }
+    : { ok:true, json: async () => u === '/hear/release' ? { heard:'Jennel, I am worried about money' } : {} }; };
+const wait = (ms = 300) => new Promise(r => setTimeout(r, ms));
+%s
+%s
+(async () => {
+  await press(); await listen(); stopListening(false); await wait();
+  console.log('old server', sent.join(), S.priv, /not be saved/.test(said));
+  status = 200; reply = { text:'Written in your journal.' }; sent = [];
+  await listen(); stopListening(false); await wait();
+  console.log('saved', sent.join(), S.priv, said, S.orb, wakes.join());
+  await press(); dead = true; mics = 0; await listen(); await wait(50);
+  console.log('dead', mics, S.orb, S.priv, /isn't listening/.test(shown));
+  dead = false; sent = []; await ask('typed or heard elsewhere'); console.log('gate', sent.join());
+  console.log('chrome', chrome); process.exit();
+})();
+""" % (ask, ears)
+        got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(got.stdout.splitlines(), [
+            "old server /assistant/private true true",
+            "saved /assistant/private false Written in your journal. idle private,public",
+            "dead 0 idle true true", "gate /assistant/private", "chrome 0"], got.stderr)
+
+
 class TalkTest(unittest.TestCase):
     def post(self, what, body=b"", **headers):
         c = http.client.HTTPConnection("127.0.0.1", serve(vmac.Handler).server_port, timeout=20)
@@ -262,6 +309,16 @@ class WakeTest(unittest.TestCase):
         self.assertEqual(self.post("/wake", b'{"do":"on"}', Origin="https://evil.example").status, 403)
         self.assertEqual(self.post("/wake", b'{"do":"on"}', Host="evil.example").status, 403)
         self.assertEqual(vmac.wake.mic.did, [])
+
+    def test_hey_v_answers_nobody_while_a_window_is_private(self):
+        vmac.wake.mic.cancel = lambda: None
+        self.assertEqual(self.post("/wake", b'{"do":"private"}').status, 200)
+        self.assertIs(vmac.wake.hear("wake", {}), False)
+        vmac.wake.hear("heard", {"text": "secret"})
+        self.assertEqual(vmac.wake.kept, [])
+        self.post("/wake", b'{"do":"public"}')
+        vmac.wake.hear("heard", {"text": "ordinary"})
+        self.assertEqual(len(vmac.wake.kept), 1)
 
     def test_v_saying_its_own_name_does_not_wake_it(self):
         vmac.wake.deaf_until = time.monotonic() + 5

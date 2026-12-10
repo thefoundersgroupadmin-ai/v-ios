@@ -92,6 +92,7 @@ class Wake:
         self.lock, self.windows = threading.Lock(), []  # one queue per open V window, newest last
         self.mic, self.on, self.problem, self.kept = None, False, "", []
         self.player, self.deaf_until = None, 0.0
+        self.private_until = 0.0  # the page's Private button is on: "Hey V" answers nobody
 
     def state(self):
         return {"on": self.on, "problem": self.problem}
@@ -120,6 +121,8 @@ class Wake:
         if event == "problem":
             self.problem = d["text"]
             return self.tell("state", self.state())
+        if event in ("wake", "heard") and time.monotonic() < self.private_until:
+            return False
         if event == "wake":
             if time.monotonic() < self.deaf_until:  # V itself is saying "hey V"
                 return False
@@ -296,6 +299,10 @@ class Handler(BaseHTTPRequestHandler):
             do = None
         if do in ("on", "off"):
             wake.switch(do == "on")
+        elif do in ("private", "public"):  # the page repeats "private": a closed window can't leave it on
+            wake.private_until = time.monotonic() + 150 if do == "private" else 0.0
+            if do == "private" and wake.on:
+                wake.mic.ears.cancel()
         elif do in ("listen", "hold", "release", "cancel"):
             if not wake.on:
                 return self.reply(409, "application/json", b'{"error":"Hey V is off"}')
@@ -309,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
     def hear(self):
         n = int(self.headers.get("Content-Length") or 0)
         do = self.path[len("/hear/"):]
-        if do not in ("hold", "listen", "more", "release", "cancel") or n > 4 << 20:
+        if do not in ("ready", "hold", "listen", "more", "release", "cancel") or n > 4 << 20:
             return self.reply(400, "application/json", b'{"error":"unknown"}')
         try:
             out, status = talk.hear(do, self.rfile.read(n)), 200

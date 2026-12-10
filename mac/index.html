@@ -32,6 +32,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .chip.bad{color:var(--fail)} .chip.bad i{background:var(--fail)}
 .chip.warn{color:var(--caution)} .chip.warn i{background:var(--caution)}
 .chip.hf{color:var(--listen)} .chip.hf i{background:var(--listen)}
+.chip.priv{color:#f5b8ff;background:#3a1f47;box-shadow:inset 0 0 0 1px rgba(245,184,255,.6)} .chip.priv i{background:#f5b8ff}
 .chip.off i{background:var(--t3)}
 .chip[hidden]{display:none}
 .iconbtn{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--k3);box-shadow:inset 0 0 0 .5px var(--hl2);flex:none}
@@ -133,6 +134,7 @@ dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
       <span class="chip" id="conn"><i></i><span>This Mac</span></span>
       <span class="chip warn" id="voicechip" hidden><i></i><span></span></span>
       <button class="chip press" id="wakechip" hidden><i></i><span></span></button>
+      <button class="chip press off" id="privchip" aria-pressed="false"><i></i><span>Private</span></button>
       <span class="chip hf" id="hfchip" hidden><i></i>Hands-free</span>
     </div>
     <button class="iconbtn press" id="optsbtn" aria-label="Options"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
@@ -191,7 +193,7 @@ dialog .row{display:flex;gap:8px;margin-top:20px;justify-content:flex-end}
   <div class="line"><input type="checkbox" id="wake"><label for="wake" style="margin:0;color:var(--t1)">Answer to &ldquo;Hey V&rdquo;</label></div>
   <p class="note" id="wakenote"></p>
   <div class="line"><input type="checkbox" id="hf"><label for="hf" style="margin:0;color:var(--t1)">Hands-free: listen again after each answer</label></div>
-  <div class="line"><input type="checkbox" id="local"><label for="local" style="margin:0;color:var(--t1)">Recognise the talk button's speech on this Mac (private, but mishears more)</label></div>
+  <div class="line"><input type="checkbox" id="local"><label for="local" style="margin:0;color:var(--t1)">Hear the talk button on this Mac only (mishears more)</label></div>
   <label>Voice</label>
   <p class="note" id="voicenote"></p>
   <p class="note" id="earnote" style="margin-top:16px"></p>
@@ -249,10 +251,13 @@ function render(){
   l.className = 'slabel c-' + (live === 'off' ? 'off' : S.orb);
   $('#wave').classList.toggle('sp', S.orb === 'speaking');
   $('#talk').classList.toggle('held', S.orb === 'listening');
-  $('#talk-t').textContent = S.orb === 'listening' ? (hears() ? 'Listening' : store.hf ? 'Listening, tap to stop' : 'Let go to send')
-    : S.orb === 'thinking' || S.orb === 'speaking' ? 'Stop' : store.hf ? 'Tap to talk' : 'Hold to talk';
+  $('#talk-t').textContent = S.orb === 'listening' ? (hears() && !S.priv ? 'Listening' : store.hf ? 'Listening, tap to stop' : 'Let go to send')
+    : S.orb === 'thinking' || S.orb === 'speaking' ? 'Stop' : (S.priv ? 'Private: ' : '') + (store.hf ? 'Tap to talk' : 'Hold to talk');
   $('#hfchip').hidden = !store.hf;
-  $('#hint').innerHTML = W.on && !W.problem ? 'Say &ldquo;Hey V&rdquo;, or hold <kbd>Space</kbd> or the orb' : store.hf ? 'Tap <kbd>Space</kbd> or the orb to start; V listens again after each answer' : 'Hold <kbd>Space</kbd> or the orb, let go to send';
+  const pc = $('#privchip');
+  pc.className = 'chip press ' + (S.priv ? 'priv' : 'off'); pc.setAttribute('aria-pressed', !!S.priv);
+  pc.lastElementChild.textContent = S.priv ? 'Private: on' : 'Private';
+  $('#hint').innerHTML = S.priv ? 'Next turn only: kept for your journal, heard on this Mac' : W.on && !W.problem ? 'Say &ldquo;Hey V&rdquo;, or hold <kbd>Space</kbd> or the orb' : store.hf ? 'Tap <kbd>Space</kbd> or the orb to start; V listens again after each answer' : 'Hold <kbd>Space</kbd> or the orb, let go to send';
 }
 
 /* ---------- orb engine (round-2 design), driven by the real mic and voice levels ---------- */
@@ -472,6 +477,7 @@ function addSentence(text, cls){
 function markSpoken(text){ for (const s of $('#a').children) if (s.textContent === text + ' ' && !s.classList.contains('done')){ s.classList.add('done'); break; } }
 
 async function ask(text){
+  if (S.priv) return askPrivate(text);
   if (!store.key || !store.base){ show('setup'); return; }
   const turn = ++S.turn;
   stopSpeaking(); clearAnswer(); $('#cards').textContent = '';
@@ -506,6 +512,57 @@ async function ask(text){
   }
   finish(turn);
 }
+/* ---------- Private: the next turn goes to the journal or nowhere ---------- */
+// Its own address, so an OS that doesn't know it says 404: nothing private is ever sent down the ordinary road.
+let privBeat = 0;
+function setPriv(on){
+  stopAll(); // a turn never changes from one kind to the other half way
+  S.priv = on; clearInterval(privBeat);
+  wakeDo(on ? 'private' : 'public');
+  if (on) privBeat = setInterval(() => wakeDo('private'), 20000);
+  render();
+}
+async function canHear(){ // this Mac's recogniser; Chrome's is never used instead
+  try {
+    const r = await fetch('/hear/ready', { method:'POST' });
+    if (r.ok) return true;
+    throw Error((await r.json().catch(() => ({}))).error || r.status);
+  } catch (e) {
+    show('mic', `Private needs this Mac's own speech recognition, which isn't working (${e.message}). V isn't listening.`);
+    return false;
+  }
+}
+async function askPrivate(text){
+  if (!store.key || !store.base){ show('setup'); return; }
+  const turn = ++S.turn;
+  stopSpeaking(); clearAnswer(); $('#cards').textContent = '';
+  $('#q').textContent = '“' + text + '”';
+  setOrb('thinking'); Q.onEmpty = null;
+  let said = '';
+  try {
+    const r = await call('POST', '/assistant/private', { text });
+    const j = r.ok ? await r.json().catch(() => ({})) : {};
+    said = typeof j.text === 'string' ? j.text.trim() : '';
+  } catch (e) {}
+  if (turn !== S.turn) return;
+  if (said){
+    setPriv(false); // one turn; only once the OS has answered
+    $('#q').textContent = ''; // it isn't left on the screen
+    addSentence(said); speak(said);
+    const mine = S.turn;
+    const after = () => { if (mine === S.turn) setOrb('idle'); }; // no listening again by itself: that turn wouldn't be private
+    if (Q.playing || Q.items.length) Q.onEmpty = after; else after();
+  } else {
+    addSentence("Your OS didn't confirm that, so it may not be saved. Private is still on.", 'err');
+    setOrb('idle');
+  }
+}
+$('#privchip').onclick = async () => {
+  if (S.priv){ setPriv(false); return; }
+  setPriv(true); // at once: whatever is said from here on is private
+  if (screen === 'mic') show('ready');
+  await canHear();
+};
 function finish(turn){
   if (turn !== S.turn) return;
   const after = () => { if (turn !== S.turn) return; setOrb('idle'); if (screen !== 'ready') return;
@@ -611,27 +668,31 @@ const wakeDo = what => wakeQ = wakeQ.then(() => fetch('/wake', { method:'POST', 
 const prewarm = () => fetch(store.base + '/assistant/prewarm', { method: 'POST', headers: { Authorization: 'Bearer ' + store.key } }).catch(() => {});
 async function listen(how = 'listen'){
   if (!store.key){ show('setup'); return; }
-  prewarm();
-  if (hears()){
+  const priv = S.priv;
+  if (!priv) prewarm();
+  if (hears() && !priv){
     if (S.orb === 'listening') return;
     stopAll(); setOrb('listening');
     if (how === 'hold'){ clearAnswer(); $('#q').textContent = ''; } // a follow-up leaves the answer up
     await wakeDo(how); return;
   }
-  const local = store.local;
+  const local = store.local || priv;
   if (!local && !SR){ show('mic', 'This browser has no speech recognition. Use Chrome.'); return; }
   if (S.orb === 'listening') return;
   stopAll();
   if (screen === 'mic') show('ready');
   setOrb('listening');
+  const turn = S.turn;
+  if (priv && !await canHear()){ if (turn === S.turn) setOrb('idle'); return; }
+  if (turn !== S.turn || S.orb !== 'listening') return;
   if (!await openMic()){ setOrb('idle'); return; }
-  if (S.orb !== 'listening'){ closeMic(); return; } // let go before the mic opened
+  if (turn !== S.turn || S.orb !== 'listening'){ closeMic(); return; } // let go before the mic opened
   if (local){ // Chrome's recognition is never used instead, even when this one fails
     clearAnswer(); $('#q').textContent = '';
     S.talk = talkTurn(store.hf ? 'listen' : 'hold', (text, problem) => {
       S.talk = null; closeMic();
       if (S.orb !== 'listening') return;
-      if (text){ quiet = 0; ask(text); return; }
+      if (text){ quiet = 0; (priv ? askPrivate : ask)(text); return; }
       setOrb('idle');
       if (problem) show('mic', `V couldn't recognise your speech on this Mac (${problem}). Your words weren't sent to Google.`);
       else if (store.hf && screen === 'ready' && ++quiet < 4) setTimeout(() => { if (S.orb === 'idle' && store.hf) listen(); }, 300);
@@ -665,7 +726,7 @@ async function listen(how = 'listen'){
   rec.start();
 }
 function stopListening(cancel){
-  if (hears()){ if (S.orb === 'listening') wakeDo(cancel ? 'cancel' : 'release'); return; }
+  if (hears() && !S.priv && !S.talk){ if (S.orb === 'listening') wakeDo(cancel ? 'cancel' : 'release'); return; }
   if (S.talk){ if (cancel){ S.talk.cancel(); S.talk = null; closeMic(); } else S.talk.end(); return; }
   if (cancel){ const r = rec; rec = null; if (r) r.abort(); closeMic(); return; }
   if (rec) rec.stop(); else if (S.orb === 'listening') { closeMic(); setOrb('idle'); }
@@ -674,7 +735,7 @@ function stopListening(cancel){
 /* ---------- controls: hold (push-to-talk) or tap (hands-free) ---------- */
 function press(){ quiet = 0;
   if (S.orb === 'thinking' || S.orb === 'speaking'){ stopAll(); return 'stopped'; }
-  if (hears()){ if (S.orb === 'listening') wakeDo('hold'); else listen('hold'); return 'hold'; }
+  if (hears() && !S.priv){ if (S.orb === 'listening') wakeDo('hold'); else listen('hold'); return 'hold'; }
   if (store.hf){ if (S.orb === 'listening') stopListening(false); else listen(); return 'hf'; }
   listen(); return 'hold';
 }
@@ -698,6 +759,7 @@ const es = new EventSource('/wake');
 const on = (ev, f) => es.addEventListener(ev, e => f(JSON.parse(e.data)));
 on('state', d => { W.on = d.on; W.problem = d.problem; wakeNote(); render(); });
 on('wake', () => {
+  if (S.priv) return;
   if (!store.key || !store.base){ show('setup'); wakeDo('cancel'); return; }
   prewarm();
   S.turn++; S.abort && S.abort.abort(); stopSpeaking(); // "Hey V" while V talks stops it
