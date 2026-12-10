@@ -439,6 +439,7 @@ struct AssistantView: View {
     @State private var shared: [SharedTurn] = [] // the conversation on all devices: shown, never spoken
     @State private var liveTurn = "" // the turn still on screen as state + answer, so it isn't listed twice
     @State private var liveListed = "" // the live turn, once the server's list has had it
+    @State private var forgot = false // turns were forgotten since the answer on screen began
     @State private var sharing = false // the server keeps a conversation (an older one doesn't)
     @State private var catchUpTask: Task<Void, Never>?
     @State private var cards: [ConfirmCard] = [] // actions waiting for a tap; a new turn or barge-in leaves them alone
@@ -476,7 +477,7 @@ struct AssistantView: View {
                                 let (said, say) = (openNote, openSay)
                                 openNote = ""
                                 answer = said
-                                liveTurn = ""
+                                (liveTurn, forgot) = ("", false)
                                 Task { // the voice may not be loaded yet on first use
                                     if !spike.ready { await spike.load() }
                                     spike.enqueue(say)
@@ -544,7 +545,7 @@ struct AssistantView: View {
                 guard handsFree else { (openNote, openSay) = (said, say); return } // never talks out loud uninvited
                 if !spike.ready { await spike.load() }
                 answer = said
-                liveTurn = ""
+                (liveTurn, forgot) = ("", false)
                 spike.enqueue(say)
                 await spike.finished()
                 if !talking { await begin() } // then listen
@@ -636,13 +637,15 @@ struct AssistantView: View {
         catchUpTask = Task {
             guard let turns = await AssistantAPI.conversation(), !Task.isCancelled else { return }
             sharing = true
+            if SharedTurn.forgotten(from: shared, to: turns) { forgot = true }
             shared = turns
             let at = liveTurn.isEmpty ? nil : turns.lastIndex { $0.turnId == liveTurn }
             if at != nil { liveListed = liveTurn }
             // Idle, and another device has moved on (this turn joins the list, in order) or forgotten this turn.
             // Never listed isn't forgotten: some answers are never stored.
-            let gone = at.map { $0 < turns.count - 1 } ?? (liveListed == liveTurn)
-            if !liveTurn.isEmpty, gone, !talking, !working, !spike.speaking {
+            // An interrupted answer isn't kept on the server, so it goes when anything is forgotten.
+            let gone = liveTurn.isEmpty ? forgot && !answer.isEmpty : at.map { $0 < turns.count - 1 } ?? (liveListed == liveTurn)
+            if gone, !talking, !working, !spike.speaking {
                 (liveTurn, state, answer, timings) = ("", handsFree ? "Tap to talk." : "Hold the button and talk.", "", "")
             }
         }
@@ -767,6 +770,7 @@ struct AssistantView: View {
         state = "“\(text)”\nThinking…"
         answer = ""
         liveTurn = ""
+        forgot = false
         timings = ""
         working = true
         turn = Task {

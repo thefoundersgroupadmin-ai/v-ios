@@ -210,6 +210,17 @@ final class SharedTurnTests: XCTestCase {
         XCTAssertNil(SharedTurn.parse(Data("<html>".utf8)))
     }
 
+    func testAForgottenTurnIsToldFromANewOne() {
+        func list(_ ids: Int...) -> [SharedTurn] { ids.map { SharedTurn(id: $0, turnId: "", device: "", question: "", answer: "") } }
+        XCTAssertTrue(SharedTurn.forgotten(from: list(1, 2, 3), to: list(1, 3)))
+        XCTAssertTrue(SharedTurn.forgotten(from: list(1, 2, 3), to: list(1, 3, 4))) // and a new one came
+        XCTAssertTrue(SharedTurn.forgotten(from: list(1, 2), to: list())) // cleared
+        XCTAssertFalse(SharedTurn.forgotten(from: list(1, 2), to: list(1, 2)))
+        XCTAssertFalse(SharedTurn.forgotten(from: list(1, 2), to: list(1, 2, 3)))
+        XCTAssertFalse(SharedTurn.forgotten(from: list(1, 2, 3), to: list(2, 3, 4))) // a full list moved on
+        XCTAssertFalse(SharedTurn.forgotten(from: list(), to: list()))
+    }
+
     func testOnlyTheOtherDeviceIsLabelled() {
         func on(_ d: String) -> String? { SharedTurn(id: 1, turnId: "", device: d, question: "", answer: "").label(on: "iphone") }
         XCTAssertEqual(on("mac"), "On your Mac")

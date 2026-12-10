@@ -198,6 +198,14 @@ public struct SharedTurn: Equatable, Identifiable {
         return ["mac": "On your Mac", "iphone": "On your iPhone"][device]
     }
 
+    /// Whether the newer list has lost turns to a forget or a clear, not just slid on past its oldest.
+    // shortcut: forgetting only the oldest listed turn is missed if a new one arrived too; fix when the server says what went.
+    public static func forgotten(from old: [SharedTurn], to new: [SharedTurn]) -> Bool {
+        if new.count < old.count { return true }
+        let kept = Set(new.map(\.id)), oldest = new.map(\.id).min() ?? 0
+        return old.contains { $0.id > oldest && !kept.contains($0.id) }
+    }
+
     /// nil when the reply isn't a conversation; a turn missing a part is dropped, the rest are kept.
     public static func parse(_ data: Data) -> [SharedTurn]? {
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
