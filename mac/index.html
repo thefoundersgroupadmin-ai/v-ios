@@ -371,8 +371,9 @@ async function play(){
     if (b){ setOrb('speaking'); await playBuffer(b); }
     if (it.text) markSpoken(it.text);
   }
+  if (ep !== Q.epoch) return; // stopped: a newer answer may be playing by now
   Q.playing = false;
-  if (ep === Q.epoch && Q.onEmpty) Q.onEmpty();
+  if (Q.onEmpty) Q.onEmpty();
 }
 async function playBuffer(b){
   if (audio().state !== 'running') await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 400))]);
@@ -385,7 +386,7 @@ async function playBuffer(b){
   return new Promise(res => { src.onended = () => { S.out = null; res(); }; src.start(); });
 }
 function stopSpeaking(){
-  Q.epoch++; Q.items = []; Q.synth = Promise.resolve(); Q.onEmpty = null;
+  Q.epoch++; Q.playing = false; Q.items = []; Q.synth = Promise.resolve(); Q.onEmpty = null;
   try { Q.src && Q.src.stop(); } catch {}
   S.out = null;
 }

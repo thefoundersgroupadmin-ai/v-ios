@@ -167,6 +167,30 @@ const go = async (name, held, then) => { log = []; S.orb = name === 'thinking' ?
 
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_the_answer_after_an_interruption_is_heard(self):
+        page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
+        code = page[page.index("const Q = "):page.index("async function playBuffer")].replace("export ", "")
+        stop = page[page.index("function stopSpeaking"):]
+        js = """
+const K = { state:'ready' }, S = {}, out = [], made = {}, setOrb = () => {}, markSpoken = t => out.push(t), voiceDown = e => out.push(e);
+const audio = () => ({ decodeAudioData: async b => b }), playBuffer = async () => {};
+globalThis.fetch = (u, o) => new Promise(r => { made[JSON.parse(o.body).text] = () => r({ ok:true, arrayBuffer: async () => new ArrayBuffer(1) }); });
+%s
+%s
+const tick = () => new Promise(r => setTimeout(r, 20));
+(async () => {
+  speak('Old.'); await tick();
+  stopSpeaking(); let empty = 0; Q.onEmpty = () => empty++; // interrupted while its sound is still being made
+  speak('New.'); await tick();
+  made['Old.'](); await tick(); made['New.'](); await tick();
+  console.log(out.join(), empty, Q.playing);
+})();
+""" % (code, stop[:stop.index("\n}") + 2])
+        got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(got.stdout.strip(), "New. 1 false", got.stderr)
+
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_the_talk_button_uses_this_mac_only_when_asked_and_then_never_chrome(self):
         page = open(os.path.join(os.path.dirname(__file__), "index.html"), encoding="utf-8").read()
         code = page[page.index("let rec = null"):page.index("/* ---------- controls: hold")]
