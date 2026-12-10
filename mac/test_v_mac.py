@@ -188,11 +188,13 @@ class SR { constructor(){ chrome++; } start(){} abort(){} stop(){} }
 class Halt extends Error {}
 const W = { on:true }, S = { orb:'idle', turn:0 }, Q = { items:[] }, store = { key:'k', base:'/api', hf:true, local:false }, el = {}, $ = () => el;
 let screen = 'ready';
-const show = (s, t) => { shown = t || s; }, setOrb = o => { S.orb = o; }, clearAnswer = () => {}, render = () => {}, stopSpeaking = () => {}, speak = () => {}, catchUp = () => {};
+const show = (s, t) => { shown = t || s; }, setOrb = o => { S.orb = o; }, clearAnswer = () => { cleared++; }, render = () => {}, stopSpeaking = () => {}, speak = () => {}, catchUp = () => {};
+const K = { state:'ready' }; let bodies = [];
+let cleared = 0, fail = 0;
 const addSentence = t => { said = said ? said + '|' + t : t; };
-const stopAll = () => { S.turn++; stopListening(true); setOrb('idle'); };
+const stopAll = () => { hidePriv(); S.turn++; stopListening(true); setOrb('idle'); };
 const finish = () => setOrb('idle');
-const call = async (m, path, body) => { sent.push(path); return { ok: status === 200, status, headers: new Map([['content-type', 'application/json']]), json: async () => reply }; };
+const call = async (m, path, body) => { sent.push(path); bodies.push(body); if (fail-- > 0) throw TypeError('gone'); return { ok: status === 200, status, headers: new Map([['content-type', 'application/json']]), json: async () => reply }; };
 const node = () => ({ connect(){}, disconnect(){}, createAnalyser: node });
 const audio = () => ({ createAnalyser: () => ({ fftSize:0 }), createMediaStreamSource: node });
 class AudioContext { createScriptProcessor(){ return node(); } createMediaStreamSource(){ return node(); } close(){} }
@@ -207,13 +209,17 @@ const wait = (ms = 300) => new Promise(r => setTimeout(r, ms));
 %s
 (async () => {
   await press(); await listen(); stopListening(false); await wait();
-  console.log('old server', sent.join(), S.priv, /not be saved/.test(said));
-  status = 200; reply = { text:"I didn't catch that, so I've kept nothing." };
+  console.log('old server', sent.join(), S.priv, /^Not saved/.test(said));
+  for (const st of [400, 429]){ status = st; said = ''; reply = { error:'no' }; await askPrivate('x'); console.log(st, said, S.priv); }
+  status = 500; said = ''; bodies = []; await askPrivate('x');
+  console.log(500, /may not be saved/.test(said), S.priv, bodies.length, bodies[0].turnId && bodies[0].turnId === bodies[1].turnId);
+  status = 200; reply = { text:"I've kept nothing. Say what to write.", done:false };
   await listen(); stopListening(false); await wait();
   console.log('missed', S.priv, S.orb);
-  reply = { text:'You wrote: tired. Proud too.' }; sent = []; said = '';
+  reply = { text:'Written.' }; await askPrivate('x'); console.log('no word', S.priv);
+  reply = { text:'You wrote: tired. Proud too.', done:true }; fail = 1; bodies = []; sent = []; said = '';
   await listen(); stopListening(false); await wait();
-  console.log('saved', sent.join(), S.priv, said, S.orb, wakes.join());
+  console.log('saved', bodies.length, bodies[0].turnId === bodies[1].turnId, 'hidden', privShown === false && cleared > 0, S.priv, said, S.orb, wakes.join());
   await press(); dead = true; mics = 0; await listen(); await wait(50);
   console.log('dead', mics, S.orb, S.priv, /isn't listening/.test(shown));
   dead = false; sent = []; await ask('typed or heard elsewhere'); console.log('gate', sent.join());
@@ -223,8 +229,9 @@ const wait = (ms = 300) => new Promise(r => setTimeout(r, ms));
         got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
         self.assertEqual(got.stdout.splitlines(), [
             "old server /assistant/private true true",
-            "missed true idle",
-            "saved /assistant/private false You wrote: tired.|Proud too. idle private,public",
+            "400 Not saved. Private is still on. true", "429 Not saved. Private is still on. true", "500 true true 2 true",
+            "missed true idle", "no word true",
+            "saved 2 true hidden true false You wrote: tired.|Proud too. idle private,public",
             "dead 0 idle true true", "gate /assistant/private", "chrome 0"], got.stderr)
 
 

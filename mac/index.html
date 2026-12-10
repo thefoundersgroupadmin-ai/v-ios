@@ -540,26 +540,43 @@ async function askPrivate(text){
   stopSpeaking(); clearAnswer(); $('#cards').textContent = '';
   $('#q').textContent = '“' + text + '”';
   setOrb('thinking'); Q.onEmpty = null;
-  let said = '';
-  try {
-    const r = await call('POST', '/assistant/private', { text });
-    const j = r.ok ? await r.json().catch(() => ({})) : {};
-    said = typeof j.text === 'string' ? j.text.trim() : '';
-  } catch (e) {}
+  let said = '', done = false, not = false;
+  const turnId = crypto.randomUUID(); // the OS writes one entry for it, however often it's sent
+  for (let go = 0; go < 2; go++){ // sent again once, if the answer was lost
+    try {
+      const r = await call('POST', '/assistant/private', { text, turnId });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && typeof j.text === 'string'){ said = j.text.trim(); done = j.done === true; }
+      not = r.status >= 400 && r.status < 500; // refused: 400 too long, 404 an older OS, 429 too many
+      if (r.status < 500) break;
+    } catch (e) {
+      if (turn !== S.turn) return;
+      if (e instanceof Halt){ not = screen === 'key'; break; }
+    }
+    if (turn !== S.turn) return;
+  }
   if (turn !== S.turn) return;
   if (said){
-    if (/^I didn.t catch that/.test(said)){ stopAll(); said += ' Private is still on.'; } // it will be said again
-    else setPriv(false); // one turn; only once the OS has answered
+    done ? setPriv(false) : stopAll(); // off only when the OS says it's done: until then it will be said again
     $('#q').textContent = ''; // it isn't left on the screen
+    if (!done) said += ' Private is still on.';
     for (const t of said.match(/[^.!?]+[.!?]*\s*/g) || [said]){ addSentence(t.trim()); speak(t.trim()); } // the voice stops at 1,000 characters
+    privShown = true;
     const mine = S.turn;
-    const after = () => { if (mine === S.turn) setOrb('idle'); }; // no listening again by itself: that turn wouldn't be private
+    const after = () => { // no listening again by itself: that turn wouldn't be private
+      if (mine !== S.turn) return;
+      setOrb('idle');
+      if (K.state === 'failed') setTimeout(() => { if (mine === S.turn) hidePriv(); }, 30000); // it can only be read
+      else hidePriv();
+    };
     if (Q.playing || Q.items.length) Q.onEmpty = after; else after();
   } else {
-    addSentence("Your OS didn't confirm that, so it may not be saved. Private is still on.", 'err');
+    addSentence((not ? 'Not saved. ' : "Your OS didn't confirm that, so it may not be saved. ") + 'Private is still on.', 'err');
     setOrb('idle');
   }
 }
+let privShown = false; // a private answer is on the screen
+function hidePriv(){ if (privShown){ privShown = false; clearAnswer(); } }
 $('#privchip').onclick = async () => {
   if (S.priv){ setPriv(false); return; }
   setPriv(true); // at once: whatever is said from here on is private
@@ -572,7 +589,7 @@ function finish(turn){
     if (hears() || store.hf) listen(); };
   if (Q.playing || Q.items.length) Q.onEmpty = after; else after();
 }
-function stopAll(){ S.turn++; S.abort && S.abort.abort(); stopSpeaking(); stopListening(true); setOrb('idle'); }
+function stopAll(){ hidePriv(); S.turn++; S.abort && S.abort.abort(); stopSpeaking(); stopListening(true); setOrb('idle'); }
 
 /* ---------- confirm cards and undo (shown when the OS sends them) ---------- */
 function confirmCard(d){
