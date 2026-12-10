@@ -247,6 +247,7 @@ const S = { orb:'idle', turn:1 }, store = {}, hears = () => false, wakeDo = () =
 const el = () => ({ on:{}, addEventListener(e, f){ this.on[e] = f; }, setPointerCapture(){} }), els = { '#talk':el(), '#orbbtn':el(), '#opts':{} }, $ = s => els[s];
 const win = {}, addEventListener = (e, f) => { win[e] = f; };
 const stopAll = () => { S.turn++; if (S.orb === 'listening'){ mic--; log.push('thrown away'); } S.orb = 'idle'; };
+const addSentence = t => log.push(t);
 const listen = () => { S.orb = 'listening'; mic++; }, stopListening = () => { S.orb = 'idle'; mic--; log.push(S.keep ? 'kept' : 'sent'); };
 %s
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -267,7 +268,7 @@ const say = name => { console.log(name, mic, log.join()); log = []; };
         got = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
         self.assertEqual(got.stdout.splitlines(), [
             "let go 0 sent", "app switched 0 kept", "late key-up 0 ", "mouse 0 kept", "too long 0 sent",
-            "blur before it opens 0 ", "both 0 sent", "nothing held 0 ", "private 0 thrown away", "private let go 0 sent"], got.stderr)
+            "blur before it opens 0 ", "both 0 sent", "nothing held 0 ", "private 0 thrown away,Not saved, because you switched away. Private is still on.", "private let go 0 sent"], got.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_a_stopped_clip_is_not_played_by_either_player(self):

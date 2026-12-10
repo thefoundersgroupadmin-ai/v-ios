@@ -806,7 +806,8 @@ function down(){ if (held) return; S.keep = false; held = press(); longest = set
 function up(){ clearTimeout(longest); const how = held; held = null; release(how); }
 addEventListener('blur', () => {
   if (held === 'hold' && S.orb === 'listening'){
-    if (S.priv){ clearTimeout(longest); held = null; stopAll(); return; } // private words are thrown away
+    if (S.priv){ clearTimeout(longest); held = null; stopAll(); // private words are thrown away
+      addSentence('Not saved, because you switched away. Private is still on.', 'err'); return; }
     S.keep = true; // the rest wait to be sent by hand
   }
   up();
